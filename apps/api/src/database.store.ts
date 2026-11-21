@@ -170,6 +170,8 @@ export class DatabaseStore extends PrismaClient implements OnModuleInit, OnModul
       ...(job.verification !== undefined ? { verification: job.verification as Prisma.InputJsonValue } : {}),
       ...(job.filterReason !== undefined ? { filterReason: job.filterReason } : {}),
       ...(job.error !== undefined ? { error: job.error } : {}),
+      ...(job.runId !== undefined ? { runId: job.runId } : {}),
+      ...(job.policyDecision !== undefined ? { policyDecision: job.policyDecision } : {}),
     };
   }
 
@@ -180,6 +182,7 @@ export class DatabaseStore extends PrismaClient implements OnModuleInit, OnModul
       attachmentName: job.attachmentName, extraction: job.extraction as Prisma.InputJsonValue | undefined,
       score: job.score as Prisma.InputJsonValue | undefined, draft: job.draft as Prisma.InputJsonValue | undefined,
       verification: job.verification as Prisma.InputJsonValue | undefined, filterReason: job.filterReason, error: job.error,
+      runId: job.runId, policyDecision: job.policyDecision,
     };
   }
 
@@ -191,6 +194,7 @@ export class DatabaseStore extends PrismaClient implements OnModuleInit, OnModul
       extraction: row.extraction as PipelineJob['extraction'], score: row.score as PipelineJob['score'],
       draft: row.draft as PipelineJob['draft'], verification: row.verification as PipelineJob['verification'],
       filterReason: row.filterReason ?? undefined, error: row.error ?? undefined,
+      runId: (row as any).runId ?? undefined, policyDecision: (row as any).policyDecision ?? undefined,
     };
   }
 

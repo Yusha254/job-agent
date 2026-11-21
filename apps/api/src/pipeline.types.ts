@@ -68,6 +68,8 @@ export type PipelineJob = {
   verification?: Record<string, unknown>;
   filterReason?: string;
   error?: string;
+  runId?: string;
+  policyDecision?: string;
 };
 
 export type PipelineState = {

@@ -34,9 +34,105 @@ model Job {
   verification   Json?
   filterReason   String?
   error          String?
+  runId          String?
+  policyDecision String?
 
   @@index([status, updatedAt])
   @@index([createdAt])
+  @@index([runId])
+}
+
+model StageResult {
+  id             String   @id @default(uuid())
+  idempotencyKey String   @unique
+  stage          String
+  jobId          String?
+  inputHash      String
+  output         Json
+  promptVersion  String
+  profileVersion String?
+  model          String
+  createdAt      DateTime @default(now())
+
+  @@index([stage, inputHash])
+}
+
+model LlmCall {
+  id             String   @id @default(uuid())
+  createdAt      DateTime @default(now())
+  model          String
+  stage          String
+  lane           String   @default("interactive")
+  promptTokens   Int      @default(0)
+  outputTokens   Int      @default(0)
+  latencyMs      Int      @default(0)
+  status         String
+  retries        Int      @default(0)
+  promptVersion  String   @default("1.0")
+  redactionRan   Boolean  @default(false)
+  error          String?
+  runId          String?
+  jobId          String?
+
+  @@index([createdAt])
+  @@index([stage])
+  @@index([status])
+}
+
+model Run {
+  id          String    @id @default(uuid())
+  trigger     String    @default("manual")
+  status      String    @default("running")
+  startedAt   DateTime  @default(now())
+  completedAt DateTime?
+  error       String?
+
+  @@index([status, startedAt])
+}
+
+model SettingChange {
+  id        String   @id @default(uuid())
+  changedAt DateTime @default(now())
+  author    String   @default("user")
+  diff      Json
+
+  @@index([changedAt])
+}
+
+model AuditEvent {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  actor     String   @default("system")
+  action    String
+  entity    String
+  entityId  String?
+  details   Json?
+
+  @@index([createdAt])
+  @@index([entity, entityId])
+}
+
+model User {
+  id           String         @id @default(uuid())
+  email        String         @unique
+  passwordHash String
+  failedLogins Int            @default(0)
+  lockedUntil  DateTime?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  tokens       RefreshToken[]
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  revokedAt DateTime?
+
+  @@index([userId])
 }
 
 model ProfileFact {

@@ -3,6 +3,8 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { JobPipelineService } from './job-pipeline.service';
 import { ProfileService } from './profile.service';
 import { SettingsService } from './settings.service';
+import { SystemService } from './system/system.service';
+import { Public } from './auth/public.decorator';
 import type { UploadedDocument } from './document-reader';
 
 const documentUpload = () => FileInterceptor('file', {
@@ -19,10 +21,18 @@ export class JobsController {
     private readonly jobs: JobPipelineService,
     private readonly profiles: ProfileService,
     private readonly settings: SettingsService,
+    private readonly system: SystemService,
   ) {}
+
+  @Public()
+  @Get('health')
+  health() {
+    return this.system.healthCheck();
+  }
 
   @Get('dashboard') dashboard() { return this.jobs.dashboard(); }
   @Get('settings') getSettings() { return this.settings.get(); }
+  @Get('settings/history') getSettingsHistory() { return this.settings.getHistory(); }
   @Patch('settings') updateSettings(@Body() body: Record<string, any>) { return this.settings.update(body); }
   @Post('jobs')
   @UseInterceptors(documentUpload())

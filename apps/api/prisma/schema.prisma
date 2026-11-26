@@ -36,6 +36,9 @@ model Job {
   error          String?
   runId          String?
   policyDecision String?
+  canonicalUrl   String   @default("")
+  dedupeKey      String?  @unique
+  source         String   @default("manual")
 
   @@index([status, updatedAt])
   @@index([createdAt])
@@ -169,4 +172,54 @@ model PipelineQuestion {
   payload  Json
 
   @@index([position])
+}
+
+model WatchlistEntry {
+  id            String    @id @default(uuid())
+  name          String
+  url           String
+  atsType       String?   // greenhouse | lever | ashby | generic
+  lastHash      String?
+  lastEtag      String?
+  lastCheckedAt DateTime?
+  active        Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([active])
+}
+
+model SourceYield {
+  id              String   @id @default(uuid())
+  source          String   @unique // e.g. "manual", "watchlist", "gmail:linkedin"
+  candidatesFound Int      @default(0)
+  kept            Int      @default(0)
+  applied         Int      @default(0)
+  replied         Int      @default(0)
+  updatedAt       DateTime @updatedAt
+}
+
+model InAppNotification {
+  id        String   @id @default(uuid())
+  type      String   // digest | deadline_risk | alert | veto_window | system
+  title     String
+  message   String
+  link      String?
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([read, createdAt])
+}
+
+model MailboxConfig {
+  id             String    @id @default(uuid())
+  address        String    @unique
+  role           String    @default("both") // alerts | sending | both
+  senderFilters  String[]  @default([])
+  labelFilters   String[]  @default([])
+  lastSyncCursor String?
+  lastSyncedAt   DateTime?
+  active         Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 }

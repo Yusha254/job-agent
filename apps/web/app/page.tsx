@@ -7,6 +7,10 @@ import {
   MapPin, Plus, Search, Send, Settings2, ShieldCheck, Sparkles, UserRound, X,
 } from 'lucide-react';
 import { ProfileFactsPanel } from './components/ProfileFactsPanel';
+import { NotificationCenter } from './components/NotificationCenter';
+import { QuickCaptureModal } from './components/QuickCaptureModal';
+import { WatchlistYieldPanel } from './components/WatchlistYieldPanel';
+import { DigestInbox } from './components/DigestInbox';
 
 type JobStatus = 'NEW' | 'EXTRACTED' | 'FILTERED_OUT' | 'REJECTED' | 'SCORED' | 'AWAITING_ANSWERS' | 'DRAFTED' | 'VERIFIED' | 'AWAITING_APPROVAL' | 'APPROVED' | 'SENT' | 'SKIPPED';
 type Job = {
@@ -66,6 +70,7 @@ export default function Home() {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [compose, setCompose] = useState(false);
+  const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
   const [answers, setAnswers] = useState<Record<string, string>>({});
 
   async function refresh() {
@@ -150,9 +155,9 @@ export default function Home() {
       </aside>
 
       <section className="main-area">
-        <header className="topbar"><div className="crumb">Workspace <span>/</span> Applications</div><div className="topbar-right"><span className="local-indicator"><i /> Local workspace</span><button className="icon-button" aria-label="Help" title="Help"><CircleHelp size={18} /></button></div></header>
+        <header className="topbar"><div className="crumb">Workspace <span>/</span> Applications</div><div className="topbar-right"><NotificationCenter /><span className="local-indicator"><i /> Local workspace</span><button className="icon-button" aria-label="Help" title="Help"><CircleHelp size={18} /></button></div></header>
         <div className="content">
-          <div className="page-heading"><div><div className="eyebrow">YOUR SEARCH, IN MOTION</div><h1>Applications</h1><p>Keep good opportunities moving, one considered step at a time.</p></div><button className="primary-button" onClick={() => setCompose(true)}><Plus size={17} /> Add a role</button></div>
+          <div className="page-heading"><div><div className="eyebrow">YOUR SEARCH, IN MOTION</div><h1>Applications</h1><p>Keep good opportunities moving, one considered step at a time.</p></div><div style={{ display: 'flex', gap: '8px' }}><button className="secondary-button" onClick={() => setQuickCaptureOpen(true)}><Sparkles size={16} /> Quick Capture</button><button className="primary-button" onClick={() => setCompose(true)}><Plus size={17} /> Add a role</button></div></div>
 
           <div className="metrics-row">
             <div className="metric"><span>IN THE QUEUE</span><strong>{data.jobs.length.toString().padStart(2, '0')}</strong><small>roles tracked</small></div>
@@ -163,6 +168,13 @@ export default function Home() {
 
           {(data.proposedFacts.length > 0 || data.questions.length > 0) && <div className="attention-strip"><CircleAlert size={18} /><span>{data.questions.length ? `${data.questions.length} questions are ready for you.` : `${data.proposedFacts.length} profile updates are waiting for approval.`}</span><button onClick={() => document.getElementById(data.questions.length ? 'questions' : 'profile')?.scrollIntoView({ behavior: 'smooth' })}>Take a look <ArrowRight size={14} /></button></div>}
           {error && <div className="error-banner"><CircleAlert size={16} /><span>{error}</span><button onClick={() => setError('')} aria-label="Dismiss"><X size={15} /></button></div>}
+
+          <DigestInbox
+            jobs={data.jobs}
+            onSelect={(id) => setSelectedId(id)}
+            onApprove={(id) => act('approve', () => request(`/jobs/${id}/approve`, { method: 'POST' }))}
+            onSkip={(id) => act('skip', () => request(`/jobs/${id}/skip`, { method: 'POST' }))}
+          />
 
           <div className="workspace-grid">
             <section className="queue-panel">
@@ -224,11 +236,21 @@ export default function Home() {
             onDelete={(id) => void act(`delete-${id}`, () => request(`/profile/${id}`, { method: 'DELETE' }))}
             onToggleStatus={(fact) => void act(`fact-${fact.id}`, () => request(`/profile/${fact.id}`, { method: 'PATCH', body: JSON.stringify({ status: fact.status === 'confirmed' ? 'proposed' : 'confirmed' }) }))}
           />
+          <WatchlistYieldPanel />
           <footer className="page-footer"><span>FIELDNOTE <i>·</i> YOUR APPLICATION WORKSPACE</span><span>Human judgment stays in the loop.</span></footer>
         </div>
       </section>
 
       {compose && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCompose(false); }}><form className="compose-modal" onSubmit={createJob}><div className="modal-heading"><div><span className="eyebrow">NEW OPPORTUNITY</span><h2>Add a role</h2></div><button type="button" className="icon-button" aria-label="Close" onClick={() => setCompose(false)}><X size={18} /></button></div><label>Posting text<textarea name="posting" placeholder="Paste the full job posting here" rows={7} /></label><label className="file-input-label">Or attach a posting<input name="file" type="file" accept=".pdf,.docx,.txt,.md,.rtf,.png,.jpg,.jpeg,.webp" /><small>PDF, DOCX, text, or screenshot · 10 MB max</small></label><label>Source URL<input name="sourceUrl" type="url" placeholder="https://company.com/careers/role" /></label><label>Resolved apply URL<input name="applyUrl" type="url" placeholder="https://…" /></label><div className="modal-note"><ShieldCheck size={15} />Posting content is treated as untrusted data.</div><div className="modal-actions"><button type="button" className="secondary-button" onClick={() => setCompose(false)}>Cancel</button><button className="primary-button" disabled={Boolean(busy)}>{busy === 'create' ? <LoaderCircle className="spin" size={16} /> : <FilePlus2 size={16} />}Add to queue</button></div></form></div>}
+
+      {quickCaptureOpen && (
+        <QuickCaptureModal
+          onClose={() => setQuickCaptureOpen(false)}
+          onSuccess={(newId) => {
+            void refresh().then(() => setSelectedId(newId));
+          }}
+        />
+      )}
     </main>
   );
 }

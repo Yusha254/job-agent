@@ -172,6 +172,9 @@ export class DatabaseStore extends PrismaClient implements OnModuleInit, OnModul
       ...(job.error !== undefined ? { error: job.error } : {}),
       ...(job.runId !== undefined ? { runId: job.runId } : {}),
       ...(job.policyDecision !== undefined ? { policyDecision: job.policyDecision } : {}),
+      ...(job.canonicalUrl !== undefined ? { canonicalUrl: job.canonicalUrl } : {}),
+      ...(job.dedupeKey !== undefined ? { dedupeKey: job.dedupeKey } : {}),
+      ...(job.source !== undefined ? { source: job.source } : {}),
     };
   }
 
@@ -183,6 +186,7 @@ export class DatabaseStore extends PrismaClient implements OnModuleInit, OnModul
       score: job.score as Prisma.InputJsonValue | undefined, draft: job.draft as Prisma.InputJsonValue | undefined,
       verification: job.verification as Prisma.InputJsonValue | undefined, filterReason: job.filterReason, error: job.error,
       runId: job.runId, policyDecision: job.policyDecision,
+      canonicalUrl: job.canonicalUrl ?? '', dedupeKey: job.dedupeKey, source: job.source ?? 'manual',
     };
   }
 
@@ -195,6 +199,8 @@ export class DatabaseStore extends PrismaClient implements OnModuleInit, OnModul
       draft: row.draft as PipelineJob['draft'], verification: row.verification as PipelineJob['verification'],
       filterReason: row.filterReason ?? undefined, error: row.error ?? undefined,
       runId: (row as any).runId ?? undefined, policyDecision: (row as any).policyDecision ?? undefined,
+      canonicalUrl: (row as any).canonicalUrl ?? '', dedupeKey: (row as any).dedupeKey ?? undefined,
+      source: (row as any).source ?? 'manual',
     };
   }
 

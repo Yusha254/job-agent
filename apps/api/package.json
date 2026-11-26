@@ -7,8 +7,9 @@
     "build": "prisma generate && nest build",
     "typecheck": "prisma generate && tsc --noEmit",
     "test:phase0": "node test/run-phase0-tests.js",
+    "test:phase1": "node test/run-phase1-tests.js",
     "db:generate": "prisma generate",
-    "db:migrate": "prisma migrate dev",
+    "db:migrate": "prisma migrate dev --schema prisma/schema.prisma",
     "db:deploy": "prisma migrate deploy"
   },
   "dependencies": {

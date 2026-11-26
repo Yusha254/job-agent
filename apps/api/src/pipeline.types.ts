@@ -70,6 +70,52 @@ export type PipelineJob = {
   error?: string;
   runId?: string;
   policyDecision?: string;
+  canonicalUrl?: string;
+  dedupeKey?: string;
+  source?: string;
+};
+
+export type DiscoveryCandidate = {
+  title: string;
+  company: string;
+  url: string;
+  snippet?: string;
+  postedAt?: string;
+  sourceId: string;
+  source: string; // e.g. "manual", "watchlist", "gmail:linkedin", "gmail:glassdoor"
+  applyUrl?: string;
+  postingText?: string;
+};
+
+export type WatchlistEntry = {
+  id: string;
+  name: string;
+  url: string;
+  atsType?: string;
+  lastHash?: string;
+  lastEtag?: string;
+  lastCheckedAt?: string;
+  active: boolean;
+};
+
+export type SourceYield = {
+  id: string;
+  source: string;
+  candidatesFound: number;
+  kept: number;
+  applied: number;
+  replied: number;
+  updatedAt: string;
+};
+
+export type InAppNotification = {
+  id: string;
+  type: 'digest' | 'deadline_risk' | 'alert' | 'veto_window' | 'system';
+  title: string;
+  message: string;
+  link?: string;
+  read: boolean;
+  createdAt: string;
 };
 
 export type PipelineState = {

@@ -6,6 +6,8 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { JobsController } from './jobs.controller';
 import { AuthController } from './auth/auth.controller';
 import { SystemController } from './system/system.controller';
+import { DiscoveryController } from './discovery/discovery.controller';
+import { NotificationController } from './notifications/notification.controller';
 
 import { JobPipelineService } from './job-pipeline.service';
 import { ProfileService } from './profile.service';
@@ -22,6 +24,16 @@ import { SystemService } from './system/system.service';
 import { ReconcilerService } from './queue/reconciler.service';
 import { StructuredLogger } from './common/logger.service';
 
+import { UrlResolverService } from './discovery/url-resolver.service';
+import { DiscoveryFunnelService } from './discovery/discovery-funnel.service';
+import { LinkedInAlertParser } from './discovery/parsers/linkedin-alert.parser';
+import { GlassdoorAlertParser } from './discovery/parsers/glassdoor-alert.parser';
+import { IndeedAlertParser } from './discovery/parsers/indeed-alert.parser';
+import { GmailAlertService } from './parsers/../discovery/parsers/gmail-alert.service';
+import { WatchlistService } from './discovery/watchlist.service';
+import { QuickCaptureService } from './discovery/quick-capture.service';
+import { NotificationService } from './notifications/notification.service';
+
 @Module({
   imports: [
     JwtModule.register({
@@ -35,6 +47,8 @@ import { StructuredLogger } from './common/logger.service';
     JobsController,
     AuthController,
     SystemController,
+    DiscoveryController,
+    NotificationController,
   ],
   providers: [
     JobPipelineService,
@@ -50,6 +64,15 @@ import { StructuredLogger } from './common/logger.service';
     SystemService,
     ReconcilerService,
     StructuredLogger,
+    UrlResolverService,
+    DiscoveryFunnelService,
+    LinkedInAlertParser,
+    GlassdoorAlertParser,
+    IndeedAlertParser,
+    GmailAlertService,
+    WatchlistService,
+    QuickCaptureService,
+    NotificationService,
     {
       provide: APP_GUARD,
       useClass: AuthGuard,

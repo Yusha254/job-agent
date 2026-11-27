@@ -2,6 +2,8 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { DatabaseStore } from '../database.store';
 import { AuditService } from '../audit/audit.service';
+import { OutboxService } from '../outbox/outbox.service';
+import { PolicyService } from '../outbox/policy.service';
 
 const NON_TERMINAL_STATUSES = ['NEW', 'EXTRACTED', 'SCORED', 'DRAFTED'];
 
@@ -12,6 +14,8 @@ export class ReconcilerService implements OnModuleInit {
   constructor(
     private readonly store: DatabaseStore,
     private readonly audit: AuditService,
+    private readonly outbox: OutboxService,
+    private readonly policy: PolicyService,
   ) {}
 
   async onModuleInit() {
@@ -25,6 +29,21 @@ export class ReconcilerService implements OnModuleInit {
     await this.reconcile('cron');
   }
 
+  @Cron(CronExpression.EVERY_MINUTE)
+  async scheduledOutboxTick() {
+    try {
+      const policy = await this.policy.get();
+      if (policy.killSwitch) return;
+      // Only auto-send if Gmail credentials are configured in env
+      if (!process.env.GMAIL_REFRESH_TOKEN) return;
+      await this.outbox.processAutoSendQueue(policy, async ({ messageId, to, subject, body }) => {
+        throw new Error(`Gmail transport not yet linked for live send (${messageId} -> ${to}: ${subject}, ${body.length} chars)`);
+      });
+    } catch (err) {
+      this.logger.error(`Outbox tick failed: ${err}`);
+    }
+  }
+
   /**
    * Scans Postgres for non-terminal work and ensures runs and queues are synchronized.
    * Deterministic job IDs allow Redis to be flushed and safely re-enqueued without duplication.
@@ -36,6 +55,13 @@ export class ReconcilerService implements OnModuleInit {
           status: { in: NON_TERMINAL_STATUSES },
         },
         orderBy: { updatedAt: 'asc' },
+      });
+
+      // Reconcile any outbox messages stuck in SENDING (crash recovery)
+      await this.outbox.reconcileStuckSending(async (_messageId) => {
+        // When Gmail OAuth is active, search Sent folder by RFC 2822 Message-ID.
+        // Returning null marks unconfirmed SENDING messages as FAILED so they are never blindly retried.
+        return null;
       });
 
       if (nonTerminalJobs.length === 0) {

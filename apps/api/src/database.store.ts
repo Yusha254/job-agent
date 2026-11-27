@@ -30,6 +30,7 @@ export class DatabaseStore extends PrismaClient implements OnModuleInit, OnModul
       githubUrl: row.githubUrl,
       applyThreshold: row.applyThreshold,
       skipThreshold: row.skipThreshold,
+      stalenessDays: (row as any).stalenessDays ?? 90,
       weights: row.weights as UserSettings['weights'],
     };
   }
@@ -65,22 +66,93 @@ export class DatabaseStore extends PrismaClient implements OnModuleInit, OnModul
   }
 
   async listProfile(): Promise<ProfileLine[]> {
-    return this.profileFact.findMany({ orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }).then((rows) => rows.map((row) => ({
-      id: row.id, text: row.text, section: row.section, status: row.status as ProfileLine['status'],
-      source: row.source ?? undefined, sourceUrl: row.sourceUrl ?? undefined, evidence: row.evidence ?? undefined,
-    })));
+    const settings = await this.getSettings().catch(() => DEFAULT_SETTINGS);
+    const stalenessMs = (settings.stalenessDays ?? 90) * 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    return this.profileFact.findMany({ orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }).then((rows) =>
+      rows.map((row: any) => ({
+        id: row.id,
+        text: row.text,
+        section: row.section,
+        status: row.status as ProfileLine['status'],
+        source: row.source ?? undefined,
+        sourceUrl: row.sourceUrl ?? undefined,
+        evidence: row.evidence ?? undefined,
+        startDate: row.startDate ?? undefined,
+        endDate: row.endDate ?? undefined,
+        durationMonths: row.durationMonths ?? undefined,
+        outcome: row.outcome ?? undefined,
+        tools: Array.isArray(row.tools) ? row.tools : [],
+        teamSize: row.teamSize ?? undefined,
+        paid: row.paid ?? undefined,
+        links: Array.isArray(row.links) ? row.links : [],
+        lastReviewedAt: row.lastReviewedAt ? row.lastReviewedAt.toISOString() : undefined,
+        supersededById: row.supersededById ?? undefined,
+        supersededAt: row.supersededAt ? row.supersededAt.toISOString() : undefined,
+        stale:
+          row.status === 'confirmed' &&
+          row.lastReviewedAt != null &&
+          now - new Date(row.lastReviewedAt).getTime() > stalenessMs,
+      })),
+    );
   }
 
   async createProfileFact(fact: ProfileLine) {
-    await this.profileFact.create({ data: {
-      id: fact.id, text: fact.text, section: fact.section, status: fact.status,
-      source: fact.source, sourceUrl: fact.sourceUrl, evidence: fact.evidence,
-    } });
+    await this.profileFact.create({
+      data: {
+        id: fact.id,
+        text: fact.text,
+        section: fact.section,
+        status: fact.status,
+        source: fact.source,
+        sourceUrl: fact.sourceUrl,
+        evidence: fact.evidence,
+        startDate: fact.startDate,
+        endDate: fact.endDate,
+        durationMonths: fact.durationMonths,
+        outcome: fact.outcome,
+        tools: fact.tools ?? [],
+        teamSize: fact.teamSize,
+        paid: fact.paid,
+        links: fact.links ?? [],
+        lastReviewedAt: new Date(),
+      },
+    });
     return fact;
   }
 
+  async updateProfileFact(id: string, changes: Partial<ProfileLine>) {
+    await this.profileFact.update({
+      where: { id },
+      data: {
+        ...(changes.text !== undefined ? { text: changes.text } : {}),
+        ...(changes.section !== undefined ? { section: changes.section } : {}),
+        ...(changes.status !== undefined ? { status: changes.status } : {}),
+        ...(changes.startDate !== undefined ? { startDate: changes.startDate } : {}),
+        ...(changes.endDate !== undefined ? { endDate: changes.endDate } : {}),
+        ...(changes.durationMonths !== undefined ? { durationMonths: changes.durationMonths } : {}),
+        ...(changes.outcome !== undefined ? { outcome: changes.outcome } : {}),
+        ...(changes.tools !== undefined ? { tools: changes.tools } : {}),
+        ...(changes.teamSize !== undefined ? { teamSize: changes.teamSize } : {}),
+        ...(changes.paid !== undefined ? { paid: changes.paid } : {}),
+        ...(changes.links !== undefined ? { links: changes.links } : {}),
+        lastReviewedAt: new Date(),
+      },
+    });
+  }
+
+  async markFactReviewed(id: string) {
+    await this.profileFact.update({
+      where: { id },
+      data: { lastReviewedAt: new Date() },
+    });
+  }
+
   async setProfileStatus(id: string, status: ProfileLine['status']) {
-    await this.profileFact.update({ where: { id }, data: { status } });
+    await this.profileFact.update({
+      where: { id },
+      data: { status, ...(status === 'confirmed' ? { lastReviewedAt: new Date() } : {}) },
+    });
   }
 
   async deleteProfileFact(id: string) {
@@ -94,14 +166,16 @@ export class DatabaseStore extends PrismaClient implements OnModuleInit, OnModul
 
   async createProposedFacts(facts: Array<Record<string, unknown>>) {
     if (!facts.length) return;
-    await this.proposedFact.createMany({ data: facts.map((fact) => ({
-      id: String(fact.id), text: String(fact.text ?? ''), section: String(fact.section ?? 'Experience'),
-      source: typeof fact.source === 'string' ? fact.source : undefined,
-      sourceUrl: typeof fact.sourceUrl === 'string' ? fact.sourceUrl : undefined,
-      evidence: typeof fact.evidence === 'string' ? fact.evidence : undefined,
-      matches: Array.isArray(fact.matches) ? fact.matches as Prisma.InputJsonValue : undefined,
-      payload: fact as Prisma.InputJsonValue,
-    })) });
+    await this.proposedFact.createMany({
+      data: facts.map((fact) => ({
+        id: String(fact.id), text: String(fact.text ?? ''), section: String(fact.section ?? 'Experience'),
+        source: typeof fact.source === 'string' ? fact.source : undefined,
+        sourceUrl: typeof fact.sourceUrl === 'string' ? fact.sourceUrl : undefined,
+        evidence: typeof fact.evidence === 'string' ? fact.evidence : undefined,
+        matches: Array.isArray(fact.matches) ? fact.matches as Prisma.InputJsonValue : undefined,
+        payload: fact as Prisma.InputJsonValue,
+      }))
+    });
   }
 
   async removeProposedFacts(ids: string[]) {
@@ -123,12 +197,58 @@ export class DatabaseStore extends PrismaClient implements OnModuleInit, OnModul
       const proposals = await transaction.proposedFact.findMany({ where: { id: { in: ids } } });
       const facts = proposals.map((proposal) => proposal.payload as Record<string, unknown>);
       if (facts.length) {
-        await transaction.profileFact.createMany({ data: facts.map((fact) => ({
-          id: String(fact.id), text: String(fact.text), section: String(fact.section ?? 'Experience'), status: 'confirmed',
-          source: typeof fact.source === 'string' ? fact.source : undefined,
-          sourceUrl: typeof fact.sourceUrl === 'string' ? fact.sourceUrl : undefined,
-          evidence: typeof fact.evidence === 'string' ? fact.evidence : undefined,
-        })) });
+        await transaction.profileFact.createMany({
+          data: facts.map((fact) => {
+            const structured = (fact.structured as Record<string, unknown> | undefined) ?? {};
+            const str = (key: string) => (typeof fact[key] === 'string' ? String(fact[key]) : typeof structured[key] === 'string' ? String(structured[key]) : undefined);
+            const num = (key: string) => {
+              const v = fact[key] ?? structured[key];
+              return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+            };
+            const arr = (key: string) => {
+              const v = fact[key] ?? structured[key];
+              return Array.isArray(v) ? v.map(String) : [];
+            };
+            const bool = (key: string) => {
+              const v = fact[key] ?? structured[key];
+              return typeof v === 'boolean' ? v : undefined;
+            };
+            return {
+              id: String(fact.id),
+              text: String(fact.text),
+              section: String(fact.section ?? 'Experience'),
+              status: 'confirmed',
+              source: typeof fact.source === 'string' ? fact.source : undefined,
+              sourceUrl: typeof fact.sourceUrl === 'string' ? fact.sourceUrl : undefined,
+              evidence: typeof fact.evidence === 'string' ? fact.evidence : undefined,
+              startDate: str('startDate'),
+              endDate: str('endDate'),
+              durationMonths: num('durationMonths'),
+              outcome: str('outcome'),
+              tools: arr('tools'),
+              teamSize: num('teamSize'),
+              paid: bool('paid'),
+              links: arr('links'),
+              lastReviewedAt: new Date(),
+            };
+          }),
+        });
+
+        // Handle superseding old facts if replacesId is set
+        for (const fact of facts) {
+          const replacesId = typeof fact.replacesId === 'string' ? fact.replacesId : typeof fact.replaces_id === 'string' ? fact.replaces_id : undefined;
+          if (replacesId) {
+            await transaction.profileFact.updateMany({
+              where: { id: replacesId },
+              data: {
+                status: 'superseded',
+                supersededById: String(fact.id),
+                supersededAt: new Date(),
+              },
+            });
+          }
+        }
+
         await transaction.proposedFact.deleteMany({ where: { id: { in: proposals.map((proposal) => proposal.id) } } });
       }
       return facts;
@@ -143,9 +263,11 @@ export class DatabaseStore extends PrismaClient implements OnModuleInit, OnModul
   async replaceQuestions(questions: Array<Record<string, unknown>>) {
     await this.$transaction(async (transaction) => {
       await transaction.pipelineQuestion.deleteMany();
-      if (questions.length) await transaction.pipelineQuestion.createMany({ data: questions.map((question, position) => ({
-        id: String(question.id), position, payload: question as Prisma.InputJsonValue,
-      })) });
+      if (questions.length) await transaction.pipelineQuestion.createMany({
+        data: questions.map((question, position) => ({
+          id: String(question.id), position, payload: question as Prisma.InputJsonValue,
+        }))
+      });
     });
   }
 
@@ -153,6 +275,7 @@ export class DatabaseStore extends PrismaClient implements OnModuleInit, OnModul
     return {
       id: 1, name: settings.name, homeCity: settings.homeCity, homeCountry: settings.homeCountry,
       githubUrl: settings.githubUrl, applyThreshold: settings.applyThreshold, skipThreshold: settings.skipThreshold,
+      stalenessDays: settings.stalenessDays ?? 90,
       weights: settings.weights as Prisma.InputJsonValue,
     };
   }
@@ -211,21 +334,27 @@ export class DatabaseStore extends PrismaClient implements OnModuleInit, OnModul
     await this.$transaction(async (transaction) => {
       await transaction.settings.create({ data: this.settingsData(settings) });
       if (state.jobs.length) await transaction.job.createMany({ data: state.jobs.map((job) => this.jobCreateData(job)) });
-      if (state.profile.length) await transaction.profileFact.createMany({ data: state.profile.map((fact) => ({
-        id: fact.id, text: fact.text, section: fact.section, status: fact.status,
-        source: fact.source, sourceUrl: fact.sourceUrl, evidence: fact.evidence,
-      })) });
-      if (state.proposedFacts.length) await transaction.proposedFact.createMany({ data: state.proposedFacts.map((fact) => ({
-        id: String(fact.id), text: String(fact.text ?? ''), section: String(fact.section ?? 'Experience'),
-        source: typeof fact.source === 'string' ? fact.source : undefined,
-        sourceUrl: typeof fact.sourceUrl === 'string' ? fact.sourceUrl : undefined,
-        evidence: typeof fact.evidence === 'string' ? fact.evidence : undefined,
-        matches: Array.isArray(fact.matches) ? fact.matches as Prisma.InputJsonValue : undefined,
-        payload: fact as Prisma.InputJsonValue,
-      })) });
-      if (state.questions.length) await transaction.pipelineQuestion.createMany({ data: state.questions.map((question, position) => ({
-        id: String(question.id), position, payload: question as Prisma.InputJsonValue,
-      })) });
+      if (state.profile.length) await transaction.profileFact.createMany({
+        data: state.profile.map((fact) => ({
+          id: fact.id, text: fact.text, section: fact.section, status: fact.status,
+          source: fact.source, sourceUrl: fact.sourceUrl, evidence: fact.evidence,
+        }))
+      });
+      if (state.proposedFacts.length) await transaction.proposedFact.createMany({
+        data: state.proposedFacts.map((fact) => ({
+          id: String(fact.id), text: String(fact.text ?? ''), section: String(fact.section ?? 'Experience'),
+          source: typeof fact.source === 'string' ? fact.source : undefined,
+          sourceUrl: typeof fact.sourceUrl === 'string' ? fact.sourceUrl : undefined,
+          evidence: typeof fact.evidence === 'string' ? fact.evidence : undefined,
+          matches: Array.isArray(fact.matches) ? fact.matches as Prisma.InputJsonValue : undefined,
+          payload: fact as Prisma.InputJsonValue,
+        }))
+      });
+      if (state.questions.length) await transaction.pipelineQuestion.createMany({
+        data: state.questions.map((question, position) => ({
+          id: String(question.id), position, payload: question as Prisma.InputJsonValue,
+        }))
+      });
     });
     console.info(`[database] Imported legacy state: ${state.jobs.length} jobs, ${state.profile.length} facts, ${state.proposedFacts.length} proposals.`);
   }
@@ -247,6 +376,393 @@ export class DatabaseStore extends PrismaClient implements OnModuleInit, OnModul
       }
     }
     return { settings: DEFAULT_SETTINGS, jobs: [], profile: [], proposedFacts: [], questions: [] };
+  }
+
+  // --- Phase 2: Voice Profile, Edit Diffs, and Application Packages ---
+
+  async listVoiceNotes() {
+    return this.voiceNote.findMany({ orderBy: { createdAt: 'desc' } });
+  }
+
+  async createVoiceNote(note: { category: string; rule: string; status?: string; sourceEditId?: string }) {
+    return this.voiceNote.create({
+      data: {
+        category: note.category,
+        rule: note.rule,
+        status: note.status ?? 'proposed',
+        sourceEditId: note.sourceEditId,
+      },
+    });
+  }
+
+  async updateVoiceNoteStatus(id: string, status: 'proposed' | 'confirmed' | 'rejected') {
+    return this.voiceNote.update({ where: { id }, data: { status } });
+  }
+
+  async recordEditDiff(diff: { jobId: string; field: string; beforeText: string; afterText: string }) {
+    return this.editDiff.create({ data: diff });
+  }
+
+  async listEditDiffs(jobId?: string) {
+    return this.editDiff.findMany({
+      where: jobId ? { jobId } : undefined,
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    });
+  }
+
+  async createPackage(pkg: {
+    jobId: string;
+    cvData: Record<string, unknown>;
+    claimsMap: unknown[];
+    pdfBytes?: Buffer;
+    coverLetter?: Record<string, unknown>;
+    emailDraft?: Record<string, unknown>;
+    factIdsUsed: string[];
+    profileVersion: string;
+    contentHash: string;
+  }) {
+    const existing = await this.applicationPackage.findMany({
+      where: { jobId: pkg.jobId },
+      orderBy: { version: 'desc' },
+      take: 1,
+    });
+    const nextVersion = (existing[0]?.version ?? 0) + 1;
+    return this.applicationPackage.create({
+      data: {
+        jobId: pkg.jobId,
+        version: nextVersion,
+        cvData: pkg.cvData as Prisma.InputJsonValue,
+        claimsMap: pkg.claimsMap as Prisma.InputJsonValue,
+        pdfBytes: pkg.pdfBytes ? Buffer.from(pkg.pdfBytes) as unknown as Uint8Array<ArrayBuffer> : undefined,
+        coverLetter: pkg.coverLetter as Prisma.InputJsonValue | undefined,
+        emailDraft: pkg.emailDraft as Prisma.InputJsonValue | undefined,
+        factIdsUsed: pkg.factIdsUsed,
+        profileVersion: pkg.profileVersion,
+        contentHash: pkg.contentHash,
+      },
+    });
+  }
+
+  async getLatestPackage(jobId: string) {
+    return this.applicationPackage.findFirst({
+      where: { jobId },
+      orderBy: { version: 'desc' },
+    });
+  }
+
+  async markPackagesStaleForFact(factId: string, reason: string) {
+    return this.applicationPackage.updateMany({
+      where: {
+        locked: false,
+        factIdsUsed: { has: factId },
+      },
+      data: {
+        stale: true,
+        staleReason: reason,
+      },
+    });
+  }
+
+  async lockPackageForJob(jobId: string) {
+    const latest = await this.getLatestPackage(jobId);
+    if (!latest) return null;
+    return this.applicationPackage.update({
+      where: { id: latest.id },
+      data: { locked: true },
+    });
+  }
+
+  // --- Phase 3: Outbox, Policy, Follow-ups ---
+
+  private outboxFromRow(row: any) {
+    return {
+      id: row.id,
+      jobId: row.jobId,
+      messageId: row.messageId,
+      recipientEmail: row.recipientEmail,
+      subject: row.subject,
+      bodyText: row.bodyText,
+      contentHash: row.contentHash,
+      status: row.status,
+      scheduledFor: row.scheduledFor?.toISOString(),
+      sentAt: row.sentAt?.toISOString(),
+      failedAt: row.failedAt?.toISOString(),
+      failureReason: row.failureReason ?? undefined,
+      gmailThreadId: row.gmailThreadId ?? undefined,
+      gmailMessageId: row.gmailMessageId ?? undefined,
+      bounced: row.bounced,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
+  async createOutboxMessage(msg: {
+    jobId: string;
+    messageId: string;
+    recipientEmail: string;
+    subject: string;
+    bodyText: string;
+    contentHash: string;
+    status: string;
+    scheduledFor?: Date;
+  }): Promise<string> {
+    const row = await this.outboxMessage.create({ data: msg });
+    return row.id;
+  }
+
+  async getOutboxMessage(id: string) {
+    const row = await this.outboxMessage.findUnique({ where: { id } });
+    return row ? this.outboxFromRow(row) : null;
+  }
+
+  async listOutboxMessages(status?: string) {
+    const rows = await this.outboxMessage.findMany({
+      where: status ? { status } : undefined,
+      orderBy: { createdAt: 'desc' },
+    });
+    return rows.map((r: any) => this.outboxFromRow(r));
+  }
+
+  async listOutboxForJob(jobId: string) {
+    const rows = await this.outboxMessage.findMany({
+      where: { jobId },
+      orderBy: { createdAt: 'desc' },
+    });
+    return rows.map((r: any) => this.outboxFromRow(r));
+  }
+
+  async listOutboxByStatus(status: string) {
+    const rows = await this.outboxMessage.findMany({
+      where: { status },
+      orderBy: { createdAt: 'asc' },
+    });
+    return rows.map((r: any) => this.outboxFromRow(r));
+  }
+
+  async listDueAutoSend() {
+    const rows = await this.outboxMessage.findMany({
+      where: {
+        status: 'APPROVED',
+        scheduledFor: { lte: new Date() },
+      },
+      orderBy: { scheduledFor: 'asc' },
+    });
+    return rows.map((r: any) => this.outboxFromRow(r));
+  }
+
+  async updateOutboxStatus(
+    id: string,
+    status: string,
+    extra: {
+      sentAt?: Date;
+      failedAt?: Date;
+      failureReason?: string;
+      gmailMessageId?: string;
+      gmailThreadId?: string;
+    } = {},
+  ) {
+    await this.outboxMessage.update({
+      where: { id },
+      data: { status, ...extra },
+    });
+  }
+
+  async countSentToday(): Promise<number> {
+    const startOfDay = new Date();
+    startOfDay.setHours(0, 0, 0, 0);
+    return this.outboxMessage.count({
+      where: {
+        status: 'SENT',
+        sentAt: { gte: startOfDay },
+      },
+    });
+  }
+
+  async createSendLog(entry: { outboxId: string; jobId: string; event: string; detail?: string }) {
+    await this.sendLog.create({ data: entry });
+  }
+
+  async listSendLogs(jobId?: string) {
+    return this.sendLog.findMany({
+      where: jobId ? { jobId } : undefined,
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+  }
+
+  async createFollowUp(fu: { jobId: string; outboxId: string; draftText: string; scheduledFor?: Date }) {
+    return this.followUp.create({ data: fu });
+  }
+
+  async listFollowUps(jobId?: string) {
+    const rows = await this.followUp.findMany({
+      where: jobId ? { jobId } : undefined,
+      orderBy: { createdAt: 'desc' },
+    });
+    return rows.map((r: any) => ({
+      id: r.id,
+      jobId: r.jobId,
+      outboxId: r.outboxId,
+      status: r.status,
+      draftText: r.draftText,
+      scheduledFor: r.scheduledFor?.toISOString(),
+      sentAt: r.sentAt?.toISOString(),
+      createdAt: r.createdAt.toISOString(),
+    }));
+  }
+
+  async updateFollowUpStatus(id: string, status: string) {
+    return this.followUp.update({ where: { id }, data: { status } });
+  }
+
+  // --- Phase 4: Replies, Interviews, To-dos ---
+
+  async createReply(data: {
+    gmailMessageId: string;
+    gmailThreadId?: string;
+    inReplyTo?: string;
+    fromAddress: string;
+    subject: string;
+    snippet: string;
+    bodyText: string;
+    receivedAt: Date;
+    jobId?: string;
+    matchMethod?: string;
+  }) {
+    const row = await (this as any).replyMessage.create({ data });
+    return this.replyFromRow(row);
+  }
+
+  async listReplies(filter?: { unmatched?: boolean; jobId?: string }) {
+    let where: any = {};
+    if (filter?.unmatched) where.jobId = null;
+    else if (filter?.jobId) where.jobId = filter.jobId;
+    const rows = await (this as any).replyMessage.findMany({ where, orderBy: { receivedAt: 'desc' } });
+    return rows.map((r: any) => this.replyFromRow(r));
+  }
+
+  async getReply(id: string) {
+    const row = await (this as any).replyMessage.findUnique({ where: { id } });
+    return row ? this.replyFromRow(row) : null;
+  }
+
+  async updateReply(id: string, data: {
+    jobId?: string;
+    matchMethod?: string;
+    classification?: string;
+    confidence?: number;
+    confirmed?: boolean;
+    suggestedJobStatus?: string;
+    inviteDetails?: object;
+  }) {
+    const row = await (this as any).replyMessage.update({ where: { id }, data });
+    return this.replyFromRow(row);
+  }
+
+  private replyFromRow(r: any) {
+    return {
+      id: r.id,
+      gmailMessageId: r.gmailMessageId,
+      gmailThreadId: r.gmailThreadId ?? undefined,
+      inReplyTo: r.inReplyTo ?? undefined,
+      fromAddress: r.fromAddress,
+      subject: r.subject,
+      snippet: r.snippet,
+      bodyText: r.bodyText,
+      receivedAt: r.receivedAt.toISOString(),
+      jobId: r.jobId ?? undefined,
+      matchMethod: r.matchMethod ?? undefined,
+      classification: r.classification ?? 'other',
+      confidence: r.confidence ?? 0,
+      confirmed: r.confirmed ?? false,
+      suggestedJobStatus: r.suggestedJobStatus ?? undefined,
+      inviteDetails: r.inviteDetails ?? undefined,
+      createdAt: r.createdAt.toISOString(),
+    };
+  }
+
+  async createInterviewBrief(data: { jobId: string; replyId: string; content: object }) {
+    const row = await (this as any).interviewBrief.create({ data: { ...data, content: data.content as any } });
+    return { id: row.id, jobId: row.jobId, replyId: row.replyId, content: row.content, createdAt: row.createdAt.toISOString() };
+  }
+
+  async getInterviewBrief(jobId: string) {
+    const row = await (this as any).interviewBrief.findFirst({ where: { jobId }, orderBy: { createdAt: 'desc' } });
+    if (!row) return null;
+    return { id: row.id, jobId: row.jobId, replyId: row.replyId, content: row.content, createdAt: row.createdAt.toISOString() };
+  }
+
+  async createTodo(data: { jobId?: string; replyId?: string; description: string; deadline?: Date }) {
+    const row = await (this as any).todoItem.create({ data });
+    return this.todoFromRow(row);
+  }
+
+  async listTodos(filter?: { completed?: boolean; jobId?: string }) {
+    let where: any = {};
+    if (filter?.jobId) where.jobId = filter.jobId;
+    if (filter?.completed !== undefined) where.completed = filter.completed;
+    const rows = await (this as any).todoItem.findMany({ where, orderBy: { createdAt: 'asc' } });
+    return rows.map((r: any) => this.todoFromRow(r));
+  }
+
+  async completeTodo(id: string) {
+    const row = await (this as any).todoItem.update({ where: { id }, data: { completed: true, completedAt: new Date() } });
+    return this.todoFromRow(row);
+  }
+
+  private todoFromRow(r: any) {
+    return {
+      id: r.id,
+      jobId: r.jobId ?? undefined,
+      replyId: r.replyId ?? undefined,
+      description: r.description,
+      deadline: r.deadline?.toISOString(),
+      completed: r.completed,
+      completedAt: r.completedAt?.toISOString(),
+      createdAt: r.createdAt.toISOString(),
+    };
+  }
+
+  async getApplicationLog(opts?: { page?: number; pageSize?: number }) {
+    const page = opts?.page ?? 1;
+    const pageSize = opts?.pageSize ?? 20;
+    const skip = (page - 1) * pageSize;
+    const statusFilter = ['AWAITING_APPROVAL', 'APPROVED', 'HANDOFF', 'SENT', 'SKIPPED'];
+    const [total, rows] = await Promise.all([
+      this.job.count({ where: { status: { in: statusFilter } } }),
+      this.job.findMany({
+        where: { status: { in: statusFilter } },
+        orderBy: { updatedAt: 'desc' },
+        skip,
+        take: pageSize,
+      }),
+    ]);
+    const jobIds = rows.map((r) => r.id);
+    const [outboxRows, replyRows] = await Promise.all([
+      this.outboxMessage.findMany({ where: { jobId: { in: jobIds } }, orderBy: { createdAt: 'desc' } }),
+      (this as any).replyMessage.findMany({ where: { jobId: { in: jobIds } } }),
+    ]);
+    const outboxByJob: Record<string, any> = {};
+    for (const o of outboxRows) {
+      if (!outboxByJob[o.jobId]) outboxByJob[o.jobId] = o;
+    }
+    const replyCountByJob: Record<string, number> = {};
+    for (const r of replyRows) {
+      replyCountByJob[r.jobId] = (replyCountByJob[r.jobId] ?? 0) + 1;
+    }
+    const entries = rows.map((r) => {
+      const job = this.jobFromRow(r);
+      const outbox = outboxByJob[r.id];
+      return {
+        job,
+        sentAt: outbox?.sentAt?.toISOString(),
+        recipientEmail: outbox?.recipientEmail,
+        outboxStatus: outbox?.status,
+        replyCount: replyCountByJob[r.id] ?? 0,
+      };
+    });
+    return { total, page, pageSize, entries };
   }
 
   private normalizeLegacySettings(settings?: Partial<UserSettings> & { homeLocation?: string }): UserSettings {

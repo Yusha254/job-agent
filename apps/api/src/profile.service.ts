@@ -1,11 +1,11 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseStore } from './database.store';
 import { DocumentReader } from './document-reader';
 import type { UploadedDocument } from './document-reader';
 import { FACT_DEDUPE, PROFILE_IMPORT } from './pipeline-prompts';
 import { ModelClient } from './model-client';
-import { ProfileLine } from './pipeline.types';
+import { ProfileLine, StructuredFactDetail } from './pipeline.types';
 
 @Injectable()
 export class ProfileService {
@@ -19,13 +19,58 @@ export class ProfileService {
     return this.store.listProposedFacts();
   }
 
-  async addFact(input: { text?: string; section?: string }) {
+  async addFact(input: { text?: string; section?: string; replacesId?: string } & StructuredFactDetail) {
     if (!input.text?.trim()) throw new BadRequestException('Profile text is required.');
-    const fact = {
-      id: randomUUID(), text: input.text.trim(), section: input.section?.trim() || 'Experience',
+    const fact: Record<string, unknown> = {
+      id: randomUUID(),
+      text: input.text.trim(),
+      section: input.section?.trim() || 'Experience',
       source: 'Manual entry',
+      replacesId: input.replacesId,
+      structured: {
+        startDate: input.startDate,
+        endDate: input.endDate,
+        durationMonths: input.durationMonths,
+        outcome: input.outcome,
+        tools: input.tools ?? [],
+        teamSize: input.teamSize,
+        paid: input.paid,
+        links: input.links ?? [],
+      },
     };
     return this.createProposals([fact], 'Manual entry', '');
+  }
+
+  async importPortfolio(url: string) {
+    let parsed: URL;
+    try {
+      parsed = new URL(url.trim());
+      if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('protocol');
+    } catch {
+      throw new BadRequestException('Enter a valid portfolio URL (https://...).');
+    }
+    const response = await fetch(parsed.toString(), {
+      headers: { 'User-Agent': 'FieldnoteBot/1.0' },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) throw new BadRequestException(`Portfolio URL returned HTTP ${response.status}.`);
+    const html = await response.text();
+    const text = html
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 30000);
+    const settings = await this.store.getSettings();
+    const escapedContent = text.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const result = await this.model.json<{ proposed_facts?: Array<Record<string, unknown>> }>(
+      this.profilePrompt(PROFILE_IMPORT, settings.name),
+      { web_content: `<web_content>${escapedContent}</web_content>`, source: `Portfolio: ${parsed.toString()}` },
+      3000,
+    );
+    const facts = await this.createProposals(result.proposed_facts ?? [], `Portfolio: ${parsed.hostname}`, parsed.toString());
+    return { proposed_facts: facts };
   }
 
   async importCV(file?: UploadedDocument) {
@@ -108,7 +153,132 @@ export class ProfileService {
     const facts = await this.store.listProfile();
     if (!facts.some((fact) => fact.id === id)) throw new NotFoundException('Profile line not found.');
     await this.store.setProfileStatus(id, status);
+    await this.store.markPackagesStaleForFact(id, `Fact ${id} status changed to ${status}`);
     return { ...(facts.find((fact) => fact.id === id) as ProfileLine), status };
+  }
+
+  async updateFact(id: string, changes: Partial<ProfileLine>) {
+    const facts = await this.store.listProfile();
+    if (!facts.some((fact) => fact.id === id)) throw new NotFoundException('Profile line not found.');
+    await this.store.updateProfileFact(id, changes);
+    await this.store.markPackagesStaleForFact(id, `Fact ${id} was edited`);
+    const updated = await this.store.listProfile();
+    return updated.find((fact) => fact.id === id);
+  }
+
+  async listStaleFacts() {
+    const facts = await this.store.listProfile();
+    return facts.filter((fact) => fact.stale);
+  }
+
+  async confirmStillTrue(ids: string[]) {
+    if (!ids.length) throw new BadRequestException('Select facts to confirm.');
+    for (const id of ids) {
+      await this.store.markFactReviewed(id);
+    }
+    return { confirmed: ids.length };
+  }
+
+  async getDurationSummary() {
+    const facts = (await this.store.listProfile()).filter((fact) => fact.status === 'confirmed');
+    const intervals: Array<[number, number]> = [];
+    let explicitMonths = 0;
+
+    for (const fact of facts) {
+      if (fact.startDate) {
+        const start = Date.parse(fact.startDate.length === 7 ? `${fact.startDate}-01` : fact.startDate);
+        const end =
+          !fact.endDate || fact.endDate.toLowerCase() === 'present'
+            ? Date.now()
+            : Date.parse(fact.endDate.length === 7 ? `${fact.endDate}-01` : fact.endDate);
+        if (Number.isFinite(start) && Number.isFinite(end) && end >= start) {
+          intervals.push([start, end]);
+          continue;
+        }
+      }
+      if (fact.durationMonths && fact.durationMonths > 0) {
+        explicitMonths += fact.durationMonths;
+      }
+    }
+
+    // Merge overlapping intervals to avoid double-counting concurrent roles
+    intervals.sort((a, b) => a[0] - b[0]);
+    const merged: Array<[number, number]> = [];
+    for (const interval of intervals) {
+      const last = merged[merged.length - 1];
+      if (!last || interval[0] > last[1]) merged.push(interval);
+      else last[1] = Math.max(last[1], interval[1]);
+    }
+    const intervalMonths = merged.reduce((sum, [s, e]) => sum + Math.max(1, Math.round((e - s) / (1000 * 60 * 60 * 24 * 30.4375))), 0);
+    const totalMonths = intervalMonths + explicitMonths;
+    return {
+      totalMonths,
+      totalYears: Number((totalMonths / 12).toFixed(1)),
+      datedFactsCount: intervals.length,
+    };
+  }
+
+  async getProfileVersionHash() {
+    const [facts, voiceNotes] = await Promise.all([this.store.listProfile(), this.store.listVoiceNotes()]);
+    const confirmedFacts = facts
+      .filter((f) => f.status === 'confirmed')
+      .map((f) => `${f.id}:${f.text}:${f.startDate ?? ''}:${f.endDate ?? ''}:${f.outcome ?? ''}`)
+      .sort();
+    const confirmedVoice = voiceNotes
+      .filter((v) => v.status === 'confirmed')
+      .map((v) => `${v.id}:${v.rule}`)
+      .sort();
+    return createHash('sha256').update(JSON.stringify({ confirmedFacts, confirmedVoice })).digest('hex').slice(0, 16);
+  }
+
+  // --- Voice Profile & Edit Diffs ---
+
+  async listVoiceNotes() {
+    return this.store.listVoiceNotes();
+  }
+
+  async addVoiceNote(input: { category: string; rule: string; status?: 'proposed' | 'confirmed' }) {
+    if (!input.rule?.trim()) throw new BadRequestException('Style rule is required.');
+    return this.store.createVoiceNote({
+      category: input.category || 'tone',
+      rule: input.rule.trim(),
+      status: input.status ?? 'proposed',
+    });
+  }
+
+  async updateVoiceNoteStatus(id: string, status: 'proposed' | 'confirmed' | 'rejected') {
+    return this.store.updateVoiceNoteStatus(id, status);
+  }
+
+  async recordDraftEdit(jobId: string, field: string, beforeText: string, afterText: string) {
+    const diff = await this.store.recordEditDiff({ jobId, field, beforeText, afterText });
+    const proposals: Array<{ category: string; rule: string }> = [];
+
+    // Deterministic style signal extraction from edit diffs
+    const beforeWords = beforeText.trim().split(/\s+/).filter(Boolean);
+    const afterWords = afterText.trim().split(/\s+/).filter(Boolean);
+    if (beforeWords.length > 40 && afterWords.length < beforeWords.length * 0.75) {
+      proposals.push({
+        category: 'sentence_length',
+        rule: 'Prefer shorter, tighter sentences and trim filler phrasing.',
+      });
+    }
+
+    const removedHype = ['passionate', 'excited', 'thrilled', 'world-class', 'synergy', 'dynamic', 'rockstar', 'ninja'].filter(
+      (word) => beforeText.toLowerCase().includes(word) && !afterText.toLowerCase().includes(word),
+    );
+    if (removedHype.length > 0) {
+      proposals.push({
+        category: 'phrase_avoid',
+        rule: `Avoid superlatives/hype words such as: ${removedHype.join(', ')}`,
+      });
+    }
+
+    const createdNotes = [];
+    for (const p of proposals) {
+      createdNotes.push(await this.store.createVoiceNote({ ...p, status: 'proposed', sourceEditId: diff.id }));
+    }
+    return { diff, proposedVoiceNotes: createdNotes };
   }
 
   async createProposals(candidates: Array<Record<string, unknown>>, source: string, sourceUrl: string) {

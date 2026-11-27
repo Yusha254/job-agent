@@ -33,6 +33,15 @@ import { GmailAlertService } from './parsers/../discovery/parsers/gmail-alert.se
 import { WatchlistService } from './discovery/watchlist.service';
 import { QuickCaptureService } from './discovery/quick-capture.service';
 import { NotificationService } from './notifications/notification.service';
+import { CvGeneratorService } from './packages/cv-generator.service';
+import { VerifierService } from './packages/verifier.service';
+import { OutboxController } from './outbox/outbox.controller';
+import { OutboxService } from './outbox/outbox.service';
+import { PolicyService } from './outbox/policy.service';
+import { MailSyncService } from './replies/mail-sync.service';
+import { ReplyClassifierService } from './replies/reply-classifier.service';
+import { InterviewBriefService } from './replies/interview-brief.service';
+import { RepliesController } from './replies/replies.controller';
 
 @Module({
   imports: [
@@ -49,6 +58,8 @@ import { NotificationService } from './notifications/notification.service';
     SystemController,
     DiscoveryController,
     NotificationController,
+    OutboxController,
+    RepliesController,
   ],
   providers: [
     JobPipelineService,
@@ -73,6 +84,13 @@ import { NotificationService } from './notifications/notification.service';
     WatchlistService,
     QuickCaptureService,
     NotificationService,
+    CvGeneratorService,
+    VerifierService,
+    OutboxService,
+    PolicyService,
+    MailSyncService,
+    ReplyClassifierService,
+    InterviewBriefService,
     {
       provide: APP_GUARD,
       useClass: AuthGuard,

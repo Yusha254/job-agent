@@ -10,16 +10,230 @@ export type JobStatus =
   | 'AWAITING_APPROVAL'
   | 'APPROVED'
   | 'SENT'
-  | 'SKIPPED';
+  | 'SKIPPED'
+  | 'HANDOFF';
+
+// --- Phase 3 types ---
+
+export type OutboxStatus =
+  | 'PENDING_APPROVAL'
+  | 'APPROVED'
+  | 'SENDING'
+  | 'SENT'
+  | 'FAILED'
+  | 'CANCELLED'
+  | 'VETO_CANCELLED';
+
+export type OutboxMessage = {
+  id: string;
+  jobId: string;
+  messageId: string;
+  recipientEmail: string;
+  subject: string;
+  bodyText: string;
+  contentHash: string;
+  status: OutboxStatus;
+  scheduledFor?: string;
+  sentAt?: string;
+  failedAt?: string;
+  failureReason?: string;
+  gmailThreadId?: string;
+  gmailMessageId?: string;
+  bounced: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type PolicyConfig = {
+  topBandMin: number;        // score_min >= this => top band
+  midBandMin: number;
+  lowBandMin: number;
+  autoSendTopBand: boolean;
+  autoSendMidBand: boolean;
+  vetoWindowHours: number;
+  dailySendCap: number;
+  sendWindowStart: number;   // hour in Africa/Nairobi
+  sendWindowEnd: number;
+  followUpDays: number;
+  maxFollowUps: number;
+  killSwitch: boolean;
+};
+
+export type SimulatorResult = {
+  totalJobs: number;
+  bands: {
+    top:    { count: number; action: string };
+    mid:    { count: number; action: string };
+    low:    { count: number; action: string };
+    below:  { count: number; action: string };
+  };
+  wouldAutoSend: number;
+  wouldRequireApproval: number;
+  wouldArchive: number;
+};
+
+export type FollowUp = {
+  id: string;
+  jobId: string;
+  outboxId: string;
+  status: 'PENDING' | 'APPROVED' | 'SENT' | 'CANCELLED';
+  draftText: string;
+  scheduledFor?: string;
+  sentAt?: string;
+  createdAt: string;
+};
+
+export type PerformancePanel = {
+  band: string;
+  sent: number;
+  replied: number;
+  interviewed: number;
+  editRate: number;
+  verifierIssues: number;
+};
+
+// --- Phase 4 types ---
+
+export type ReplyClassification =
+  | 'interview_invite'
+  | 'assessment'
+  | 'rejection'
+  | 'request_for_info'
+  | 'acknowledgement'
+  | 'other';
+
+export type InviteDetails = {
+  date?: string;
+  time?: string;
+  locationOrLink?: string;
+  deadline?: string;
+};
+
+export type ReplyMessageRecord = {
+  id: string;
+  gmailMessageId: string;
+  gmailThreadId?: string;
+  inReplyTo?: string;
+  fromAddress: string;
+  subject: string;
+  snippet: string;
+  bodyText: string;
+  receivedAt: string;
+  jobId?: string;
+  matchMethod?: string;
+  classification: ReplyClassification;
+  confidence: number;
+  confirmed: boolean;
+  suggestedJobStatus?: string;
+  inviteDetails?: InviteDetails;
+  createdAt: string;
+};
+
+export type InterviewBriefContent = {
+  role: string;
+  company: string;
+  postingSnapshot: string;
+  sentPackage: {
+    cvSummary?: string;
+    coverLetterText?: string;
+    emailSubject?: string;
+    emailBody?: string;
+    sentAt?: string;
+  };
+  timeline: Array<{ date: string; event: string }>;
+  inviteDetails?: InviteDetails;
+  matchedRequirements: Array<{ requirement: string; evidenceIds: string[]; note?: string }>;
+  gapsAsTalkingPoints: Array<{ requirement: string; label: string; note?: string }>;
+  likelyQuestions: Array<{ question: string; mappedProjectOrFact: string }>;
+  questionsToAsk: string[];
+  companyNotes: string;
+};
+
+export type StructuredFactDetail = {
+  startDate?: string;
+  endDate?: string;
+  durationMonths?: number;
+  outcome?: string;
+  tools?: string[];
+  teamSize?: number;
+  paid?: boolean;
+  links?: string[];
+};
 
 export type ProfileLine = {
   id: string;
   text: string;
   section: string;
-  status: 'confirmed' | 'proposed';
+  status: 'confirmed' | 'proposed' | 'superseded';
   source?: string;
   sourceUrl?: string;
   evidence?: string;
+  startDate?: string;
+  endDate?: string;
+  durationMonths?: number;
+  outcome?: string;
+  tools?: string[];
+  teamSize?: number;
+  paid?: boolean;
+  links?: string[];
+  lastReviewedAt?: string;
+  supersededById?: string;
+  supersededAt?: string;
+  stale?: boolean;
+};
+
+export type VoiceNote = {
+  id: string;
+  category: 'tone' | 'sentence_length' | 'phrase_avoid' | 'structure';
+  rule: string;
+  status: 'proposed' | 'confirmed' | 'rejected';
+  sourceEditId?: string;
+  createdAt: string;
+};
+
+export type ClaimMapping = {
+  line: string;
+  section: string;
+  factIds: string[];
+  stretch: boolean;
+};
+
+export type TailoredCvData = {
+  name: string;
+  contact: {
+    location: string;
+    email?: string;
+    phone?: string;
+    github?: string;
+  };
+  summary: string;
+  skills: Array<{ category: string; items: string[]; factIds: string[] }>;
+  experience: Array<{
+    role: string;
+    company?: string;
+    period?: string;
+    highlights: Array<{ text: string; factIds: string[]; stretch?: boolean }>;
+  }>;
+  projects: Array<{
+    name: string;
+    links?: string[];
+    highlights: Array<{ text: string; factIds: string[] }>;
+  }>;
+  education: Array<{
+    degree: string;
+    institution?: string;
+    year?: string;
+    factIds: string[];
+  }>;
+};
+
+export type ProfileGapEntry = {
+  requirement: string;
+  kind: string;
+  gapCount: number;
+  unknownCount: number;
+  totalBlockedJobs: number;
+  jobIds: string[];
 };
 
 export type UserSettings = {
@@ -29,6 +243,7 @@ export type UserSettings = {
   githubUrl: string;
   applyThreshold: number;
   skipThreshold: number;
+  stalenessDays?: number;
   weights: {
     skills: number;
     'experience/qualifications': number;

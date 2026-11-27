@@ -11,8 +11,15 @@ import { NotificationCenter } from './components/NotificationCenter';
 import { QuickCaptureModal } from './components/QuickCaptureModal';
 import { WatchlistYieldPanel } from './components/WatchlistYieldPanel';
 import { DigestInbox } from './components/DigestInbox';
+import { ProfileEngineExtras } from './components/ProfileEngineExtras';
+import { PackagePreview } from './components/PackagePreview';
+import { OutboxPanel } from './components/OutboxPanel';
+import { PolicyPanel } from './components/PolicyPanel';
+import { RepliesPanel } from './components/RepliesPanel';
+import { ApplicationLog } from './components/ApplicationLog';
+import { InterviewBriefView } from './components/InterviewBriefView';
 
-type JobStatus = 'NEW' | 'EXTRACTED' | 'FILTERED_OUT' | 'REJECTED' | 'SCORED' | 'AWAITING_ANSWERS' | 'DRAFTED' | 'VERIFIED' | 'AWAITING_APPROVAL' | 'APPROVED' | 'SENT' | 'SKIPPED';
+type JobStatus = 'NEW' | 'EXTRACTED' | 'FILTERED_OUT' | 'REJECTED' | 'SCORED' | 'AWAITING_ANSWERS' | 'DRAFTED' | 'VERIFIED' | 'AWAITING_APPROVAL' | 'APPROVED' | 'HANDOFF' | 'SENT' | 'SKIPPED';
 type Job = {
   id: string; createdAt: string; updatedAt: string; sourceUrl: string; applyUrl: string;
   posting: string; status: JobStatus; extraction?: any; score?: any; draft?: any;
@@ -52,7 +59,7 @@ const statusNames: Record<JobStatus, string> = {
   NEW: 'New', EXTRACTED: 'Ready to score', FILTERED_OUT: 'Filtered out', REJECTED: 'Rejected',
   SCORED: 'Ready to draft', AWAITING_ANSWERS: 'Needs your input', DRAFTED: 'Verifier flagged',
   VERIFIED: 'Verified', AWAITING_APPROVAL: 'Ready for review', APPROVED: 'Approved',
-  SENT: 'Sent', SKIPPED: 'Skipped',
+  HANDOFF: 'Hand-off (Form/Test)', SENT: 'Sent', SKIPPED: 'Skipped',
 };
 
 function roleTitle(job: Job) { return job.extraction?.role || job.posting.split('\n').find(Boolean)?.slice(0, 60) || 'Untitled role'; }
@@ -142,6 +149,7 @@ export default function Home() {
     : selected?.status === 'EXTRACTED' ? { label: 'Audit & score', icon: ArrowRight, run: () => act(selected.id, () => request(`/jobs/${selected.id}/score`, { method: 'POST' })) }
     : selected?.status === 'AWAITING_APPROVAL' ? { label: 'Approve draft', icon: Check, run: () => act(selected.id, () => request(`/jobs/${selected.id}/approve`, { method: 'POST' })) }
     : selected?.status === 'APPROVED' ? { label: 'Mark as sent', icon: Send, run: () => act(selected.id, () => request(`/jobs/${selected.id}/sent`, { method: 'POST' })) }
+    : selected?.status === 'HANDOFF' ? { label: 'Mark form/test submitted', icon: Send, run: () => act(selected.id, () => request(`/jobs/${selected.id}/sent`, { method: 'POST' })) }
     : null;
 
   return (
@@ -206,6 +214,7 @@ export default function Home() {
                 {selected.draft && <div className="draft-preview"><div className="section-title"><h3><FileText size={16} /> Draft</h3>{selected.verification?.pass === false ? <span className="flag-label"><CircleAlert size={13} /> Needs attention</span> : <span className="verified-label"><BadgeCheck size={14} /> Verified</span>}</div>
                   {selected.draft.cover_letter?.paragraphs?.map((paragraph: any, index: number) => <p key={index}>{paragraph.text}</p>)}
                   {selected.verification?.issues?.length > 0 && <div className="issues-list">{selected.verification.issues.map((issue: any, index: number) => <div key={index}><CircleAlert size={14} /><span>{issue.problem}: {issue.sentence}</span></div>)}</div>}
+                  <PackagePreview jobId={selected.id} onRegenerated={() => void refresh()} />
                 </div>}
                 {selected.status === 'AWAITING_ANSWERS' && <div className="result-box info"><CircleHelp size={17} /><span>Answer a shared profile question to resolve unknowns across your queue.</span></div>}
                 {selected.status === 'DRAFTED' && <div className="result-box caution"><CircleAlert size={17} /><span>The verifier still found issues after one redraft. Review before taking this further.</span></div>}
@@ -236,7 +245,16 @@ export default function Home() {
             onDelete={(id) => void act(`delete-${id}`, () => request(`/profile/${id}`, { method: 'DELETE' }))}
             onToggleStatus={(fact) => void act(`fact-${fact.id}`, () => request(`/profile/${fact.id}`, { method: 'PATCH', body: JSON.stringify({ status: fact.status === 'confirmed' ? 'proposed' : 'confirmed' }) }))}
           />
+          <ProfileEngineExtras
+            proposedIds={data.proposedFacts.map((f) => String(f.id))}
+            onBatchApprove={(ids) => act('approve-batch', () => request('/profile/approve', { method: 'POST', body: JSON.stringify({ ids }) }))}
+            onRefresh={() => void refresh()}
+          />
           <WatchlistYieldPanel />
+          <OutboxPanel />
+          <PolicyPanel />
+          <RepliesPanel />
+          <ApplicationLog />
           <footer className="page-footer"><span>FIELDNOTE <i>·</i> YOUR APPLICATION WORKSPACE</span><span>Human judgment stays in the loop.</span></footer>
         </div>
       </section>

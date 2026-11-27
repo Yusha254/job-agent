@@ -5,8 +5,12 @@ import { DocumentReader } from './document-reader';
 import type { UploadedDocument } from './document-reader';
 import { CORE, STAGE1, STAGE2, STAGE3, STAGE4, STAGE5, STAGE6 } from './pipeline-prompts';
 import { ProfileService } from './profile.service';
-import { ExtractedJob, PipelineJob, UserSettings } from './pipeline.types';
+import { ExtractedJob, PipelineJob, ProfileGapEntry, UserSettings } from './pipeline.types';
 import { ModelClient } from './model-client';
+import { CvGeneratorService } from './packages/cv-generator.service';
+import { VerifierService } from './packages/verifier.service';
+import { OutboxService } from './outbox/outbox.service';
+import { PolicyService } from './outbox/policy.service';
 
 const OPENAI_PORTALS = ['greenhouse.io', 'lever.co', 'ashbyhq.com', 'workday.com', 'smartrecruiters.com', 'myworkdayjobs.com'];
 
@@ -17,7 +21,11 @@ export class JobPipelineService {
     private readonly model: ModelClient,
     private readonly documents: DocumentReader,
     private readonly profiles: ProfileService,
-  ) {}
+    private readonly cvGenerator: CvGeneratorService,
+    private readonly verifier: VerifierService,
+    private readonly outbox: OutboxService,
+    private readonly policy: PolicyService,
+  ) { }
 
   async dashboard() {
     const [settings, jobs, profile, proposedFacts, questions] = await Promise.all([
@@ -117,10 +125,12 @@ export class JobPipelineService {
         const job = candidates.find((candidate) => candidate.id === jobId);
         return sum + Math.max(0, Number(job?.score?.score_max ?? 0) - Number(job?.score?.score_min ?? 0));
       }, 0);
-      return [{ question: {
-        ...question, id: `Q${index + 1}`, text, unlocks_jobs: unlocks,
-        impact: ['high', 'med', 'low'].includes(String(question.impact)) ? question.impact : 'low',
-      }, rank: unlocks.length * swing }];
+      return [{
+        question: {
+          ...question, id: `Q${index + 1}`, text, unlocks_jobs: unlocks,
+          impact: ['high', 'med', 'low'].includes(String(question.impact)) ? question.impact : 'low',
+        }, rank: unlocks.length * swing
+      }];
     });
     const questions = ranked.sort((left, right) => right.rank - left.rank).slice(0, 5).map(({ question }) => question);
     await this.store.replaceQuestions(questions);
@@ -149,10 +159,103 @@ export class JobPipelineService {
 
   async transition(id: string, action: 'approve' | 'sent' | 'skip') {
     const job = await this.requireJob(id);
-    if (action === 'approve' && job.status !== 'AWAITING_APPROVAL') throw new BadRequestException('Job must pass verification before approval.');
-    if (action === 'sent' && job.status !== 'APPROVED') throw new BadRequestException('Only an approved job can be marked sent.');
-    if (action === 'skip' && ['SENT', 'APPROVED'].includes(job.status)) throw new BadRequestException('Approved or sent jobs cannot be skipped.');
-    job.status = action === 'approve' ? 'APPROVED' : action === 'sent' ? 'SENT' : 'SKIPPED';
+    if (action === 'approve' && job.status !== 'AWAITING_APPROVAL') {
+      throw new BadRequestException('Job must pass verification before approval.');
+    }
+    if (action === 'sent' && !['APPROVED', 'HANDOFF'].includes(job.status)) {
+      throw new BadRequestException('Only an approved or hand-off job can be marked sent.');
+    }
+    if (action === 'skip' && ['SENT', 'APPROVED', 'HANDOFF'].includes(job.status)) {
+      throw new BadRequestException('Approved, hand-off, or sent jobs cannot be skipped.');
+    }
+
+    if (action === 'approve') {
+      const applyMethod = job.extraction?.apply?.method ?? 'unknown';
+      if (applyMethod === 'form' || applyMethod === 'test') {
+        job.status = 'HANDOFF';
+        job.policyDecision = 'handoff';
+      } else {
+        job.status = 'APPROVED';
+        const pkg = await this.store.getLatestPackage(id);
+        const policyCfg = await this.policy.get();
+        const recipient = job.extraction?.apply?.target || job.applyUrl || '';
+        const emailDraft = (job.draft?.email as Record<string, string> | undefined) ?? {};
+        const subject = emailDraft.subject || `Application: ${job.extraction?.role || 'Role'}`;
+        const bodyText =
+          emailDraft.body ||
+          ((job.draft?.cover_letter as any)?.paragraphs?.map((p: any) => p.text).join('\n\n') ?? '');
+
+        if (pkg && recipient.includes('@')) {
+          await this.outbox.prepareFromApproval({
+            jobId: id,
+            recipientEmail: recipient,
+            subject,
+            bodyText,
+            contentHash: pkg.contentHash,
+            policy: policyCfg,
+            scoreMin: Number(job.score?.score_min ?? 0),
+          });
+        }
+      }
+    } else {
+      job.status = action === 'sent' ? 'SENT' : 'SKIPPED';
+    }
+
+    job.updatedAt = new Date().toISOString();
+    await this.store.updateJob(id, job);
+    if (action === 'sent') {
+      await this.store.lockPackageForJob(id);
+    }
+    return job;
+  }
+
+  /**
+   * Edit a draft after generation or approval.
+   * Any edit after approval cancels pending un-sent outbox items and requires re-approval.
+   */
+  async editDraft(id: string, input: { subject?: string; bodyText?: string; coverLetterText?: string }) {
+    const job = await this.requireJob(id);
+    if (job.status === 'SENT') throw new BadRequestException('Sent applications cannot be edited.');
+    const draft = (job.draft as Record<string, any>) ?? {};
+
+    if (input.coverLetterText !== undefined) {
+      const before = Array.isArray(draft.cover_letter?.paragraphs)
+        ? draft.cover_letter.paragraphs.map((p: any) => p.text).join('\n\n')
+        : '';
+      draft.cover_letter = {
+        paragraphs: input.coverLetterText
+          .split(/\n\n+/)
+          .filter(Boolean)
+          .map((text) => ({ text, claims: [] })),
+      };
+      if (before !== input.coverLetterText) {
+        await this.profiles.recordDraftEdit(id, 'cover_letter', before, input.coverLetterText);
+      }
+    }
+
+    if (input.subject !== undefined || input.bodyText !== undefined) {
+      const prevBody = draft.email?.body ?? '';
+      draft.email = {
+        subject: input.subject ?? draft.email?.subject ?? '',
+        body: input.bodyText ?? prevBody,
+      };
+      if (input.bodyText !== undefined && prevBody !== input.bodyText) {
+        await this.profiles.recordDraftEdit(id, 'email_body', prevBody, input.bodyText);
+      }
+    }
+
+    job.draft = draft;
+
+    // Cancel any un-sent outbox items and revert APPROVED/HANDOFF to AWAITING_APPROVAL
+    const outboxItems = await this.store.listOutboxForJob(id);
+    for (const item of outboxItems) {
+      if (['PENDING_APPROVAL', 'APPROVED'].includes(item.status)) {
+        await this.outbox.cancel(item.id, 'Draft edited — re-approval required');
+      }
+    }
+    if (['APPROVED', 'HANDOFF'].includes(job.status)) {
+      job.status = 'AWAITING_APPROVAL';
+    }
     job.updatedAt = new Date().toISOString();
     await this.store.updateJob(id, job);
     return job;
@@ -165,18 +268,103 @@ export class JobPipelineService {
     return updated;
   }
 
-  private async makeDraft(job: PipelineJob, settings: UserSettings) {
-    const profile = await this.store.listProfile();
-    const input = { extraction: job.extraction, score: job.score, profile: profile.filter((line) => line.status === 'confirmed') };
-    let draft = await this.model.json<Record<string, any>>(this.prompt(STAGE5, settings), input, 2200);
-    let verification = await this.model.json<Record<string, any>>(this.prompt(STAGE6, settings), { draft, ...input }, 1200);
-    if (verification.pass !== true) {
-      draft = await this.model.json<Record<string, any>>(this.prompt(STAGE5, settings), { ...input, verifier_issues: verification.issues }, 2200);
-      verification = await this.model.json<Record<string, any>>(this.prompt(STAGE6, settings), { draft, ...input }, 1200);
+  async regeneratePackage(id: string) {
+    const [job, settings] = await Promise.all([this.requireJob(id), this.store.getSettings()]);
+    if (!job.score) throw new BadRequestException('Score the job before generating a package.');
+    await this.makeDraft(job, settings);
+    await this.store.updateJob(id, job);
+    return job;
+  }
+
+  async getProfileGapReport(): Promise<ProfileGapEntry[]> {
+    const jobs = await this.store.listJobs();
+    const map = new Map<string, { requirement: string; kind: string; gapCount: number; unknownCount: number; jobIds: Set<string> }>();
+
+    for (const job of jobs) {
+      if (!job.score || !job.extraction) continue;
+      const audit = Array.isArray(job.score.audit) ? (job.score.audit as Array<Record<string, unknown>>) : [];
+      const reqs = job.extraction.requirements ?? [];
+      for (const item of audit) {
+        const label = String(item.label ?? '').toUpperCase();
+        if (label !== 'GAP' && label !== 'UNKNOWN') continue;
+        const reqId = String(item.req_id ?? '');
+        const req = reqs.find((r) => r.id === reqId);
+        const text = req?.text || reqId || 'Unspecified requirement';
+        const key = text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        if (!key) continue;
+        const entry = map.get(key) ?? {
+          requirement: text,
+          kind: req?.kind ?? 'skill',
+          gapCount: 0,
+          unknownCount: 0,
+          jobIds: new Set<string>(),
+        };
+        if (label === 'GAP') entry.gapCount += 1;
+        if (label === 'UNKNOWN') entry.unknownCount += 1;
+        entry.jobIds.add(job.id);
+        map.set(key, entry);
+      }
     }
+
+    return [...map.values()]
+      .map((entry) => ({
+        requirement: entry.requirement,
+        kind: entry.kind,
+        gapCount: entry.gapCount,
+        unknownCount: entry.unknownCount,
+        totalBlockedJobs: entry.jobIds.size,
+        jobIds: [...entry.jobIds],
+      }))
+      .sort((a, b) => b.totalBlockedJobs - a.totalBlockedJobs || b.gapCount - a.gapCount);
+  }
+
+  private async makeDraft(job: PipelineJob, settings: UserSettings) {
+    const [profile, voiceNotes, profileVersion] = await Promise.all([
+      this.store.listProfile(),
+      this.store.listVoiceNotes(),
+      this.profiles.getProfileVersionHash(),
+    ]);
+    const confirmedFacts = profile.filter((line) => line.status === 'confirmed');
+    const confirmedVoice = voiceNotes.filter((v) => v.status === 'confirmed').map((v) => `${v.category}: ${v.rule}`);
+
+    const input = {
+      extraction: job.extraction,
+      score: job.score,
+      profile: confirmedFacts,
+      voice_profile: confirmedVoice,
+    };
+
+    let draft = await this.model.json<Record<string, any>>(this.prompt(STAGE5, settings), input, 2200);
+    let cvResult = await this.cvGenerator.buildForJob(job, settings, confirmedFacts, draft?.cv_variant?.summary);
+    let llmVerification = await this.model.json<Record<string, any>>(this.prompt(STAGE6, settings), { draft, claimsMap: cvResult.claimsMap, ...input }, 1200);
+    let verification = this.verifier.verifyDraft(draft, confirmedFacts, cvResult.claimsMap, llmVerification);
+
+    if (!verification.pass) {
+      draft = await this.model.json<Record<string, any>>(
+        this.prompt(STAGE5, settings),
+        { ...input, verifier_issues: verification.issues },
+        2200,
+      );
+      cvResult = await this.cvGenerator.buildForJob(job, settings, confirmedFacts, draft?.cv_variant?.summary);
+      llmVerification = await this.model.json<Record<string, any>>(this.prompt(STAGE6, settings), { draft, claimsMap: cvResult.claimsMap, ...input }, 1200);
+      verification = this.verifier.verifyDraft(draft, confirmedFacts, cvResult.claimsMap, llmVerification);
+    }
+
+    await this.store.createPackage({
+      jobId: job.id,
+      cvData: cvResult.cvData as unknown as Record<string, unknown>,
+      claimsMap: cvResult.claimsMap,
+      pdfBytes: cvResult.pdfBuffer,
+      coverLetter: draft?.cover_letter,
+      emailDraft: draft?.email,
+      factIdsUsed: cvResult.factIdsUsed,
+      profileVersion,
+      contentHash: cvResult.contentHash,
+    });
+
     job.draft = draft;
-    job.verification = verification;
-    job.status = verification.pass === true ? 'AWAITING_APPROVAL' : 'DRAFTED';
+    job.verification = verification as unknown as Record<string, unknown>;
+    job.status = verification.pass ? 'AWAITING_APPROVAL' : 'DRAFTED';
     job.updatedAt = new Date().toISOString();
   }
 

@@ -15,6 +15,7 @@ model Settings {
   githubUrl      String   @default("")
   applyThreshold Int      @default(65)
   skipThreshold  Int      @default(50)
+  stalenessDays  Int      @default(90)
   weights        Json
   updatedAt      DateTime @updatedAt
 }
@@ -39,10 +40,85 @@ model Job {
   canonicalUrl   String   @default("")
   dedupeKey      String?  @unique
   source         String   @default("manual")
+  applyMethod    String?  // email | form | test | unknown
+  deadline       DateTime?
 
   @@index([status, updatedAt])
   @@index([createdAt])
   @@index([runId])
+}
+
+// ---- Phase 3: Outbox, Policy, Follow-ups ----
+
+model OutboxMessage {
+  id              String    @id @default(uuid())
+  jobId           String
+  messageId       String    @unique  // RFC 2822 Message-ID, generated before send
+  recipientEmail  String
+  subject         String
+  bodyText        String
+  contentHash     String              // must match approved package hash to send
+  status          String   @default("PENDING_APPROVAL") // PENDING_APPROVAL | APPROVED | SENDING | SENT | FAILED | CANCELLED | VETO_CANCELLED
+  scheduledFor    DateTime?           // set when auto-send is on and veto window applies
+  sentAt          DateTime?
+  failedAt        DateTime?
+  failureReason   String?
+  gmailThreadId   String?
+  gmailMessageId  String?             // returned by Gmail after successful send
+  bounced         Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([jobId])
+  @@index([status, scheduledFor])
+  @@index([messageId])
+}
+
+model PolicyConfig {
+  id                 Int      @id @default(1)
+  topBandMin         Int      @default(80)   // score >= this => top band
+  midBandMin         Int      @default(65)   // score >= this => mid band
+  lowBandMin         Int      @default(50)   // score >= this => low band
+  autoSendTopBand    Boolean  @default(false)
+  autoSendMidBand    Boolean  @default(false)
+  vetoWindowHours    Int      @default(2)    // hours before auto-send fires
+  dailySendCap       Int      @default(5)    // hard ceiling from settings
+  sendWindowStart    Int      @default(8)    // hour in Africa/Nairobi (0-23)
+  sendWindowEnd      Int      @default(18)
+  followUpDays       Int      @default(5)    // days after send before follow-up draft
+  maxFollowUps       Int      @default(1)
+  killSwitch         Boolean  @default(false)
+  updatedAt          DateTime @updatedAt
+
+  @@index([updatedAt])
+}
+
+model FollowUp {
+  id          String    @id @default(uuid())
+  jobId       String
+  outboxId    String
+  status      String    @default("PENDING")  // PENDING | APPROVED | SENT | CANCELLED
+  draftText   String
+  scheduledFor DateTime?
+  sentAt      DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([jobId])
+  @@index([status])
+}
+
+model SendLog {
+  id          String   @id @default(uuid())
+  outboxId    String
+  jobId       String
+  event       String   // sent | failed | bounced | veto_cancelled | follow_up_sent
+  detail      String?
+  createdAt   DateTime @default(now())
+
+  @@index([jobId])
+  @@index([outboxId])
+  @@index([createdAt])
 }
 
 model StageResult {
@@ -139,31 +215,90 @@ model RefreshToken {
 }
 
 model ProfileFact {
-  id        String   @id
-  text      String
-  section   String
-  status    String
-  source    String?
-  sourceUrl String?
-  evidence  String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id             String    @id
+  text           String
+  section        String
+  status         String
+  source         String?
+  sourceUrl      String?
+  evidence       String?
+  startDate      String?
+  endDate        String?
+  durationMonths Int?
+  outcome        String?
+  tools          String[]  @default([])
+  teamSize       Int?
+  paid           Boolean?
+  links          String[]  @default([])
+  lastReviewedAt DateTime  @default(now())
+  supersededById String?
+  supersededAt   DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
   @@index([status, updatedAt])
+  @@index([lastReviewedAt])
 }
 
 model ProposedFact {
-  id        String   @id
-  text      String
-  section   String
-  source    String?
-  sourceUrl String?
-  evidence  String?
-  matches   Json?
-  payload   Json
-  createdAt DateTime @default(now())
+  id         String   @id
+  text       String
+  section    String
+  source     String?
+  sourceUrl  String?
+  evidence   String?
+  replacesId String?
+  structured Json?
+  matches    Json?
+  payload    Json
+  createdAt  DateTime @default(now())
 
   @@index([createdAt])
+}
+
+model VoiceNote {
+  id           String   @id @default(uuid())
+  category     String   // tone | sentence_length | phrase_avoid | structure
+  rule         String
+  status       String   @default("proposed") // proposed | confirmed | rejected
+  sourceEditId String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([status])
+}
+
+model EditDiff {
+  id         String   @id @default(uuid())
+  jobId      String
+  field      String   // cover_letter | email_body | cv_summary
+  beforeText String
+  afterText  String
+  createdAt  DateTime @default(now())
+
+  @@index([jobId])
+}
+
+model ApplicationPackage {
+  id             String   @id @default(uuid())
+  jobId          String
+  version        Int      @default(1)
+  cvData         Json
+  claimsMap      Json
+  pdfBytes       Bytes?
+  coverLetter    Json?
+  emailDraft     Json?
+  factIdsUsed    String[] @default([])
+  profileVersion String
+  contentHash    String
+  stale          Boolean  @default(false)
+  staleReason    String?
+  locked         Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([jobId, version])
+  @@index([stale])
 }
 
 model PipelineQuestion {
@@ -222,4 +357,56 @@ model MailboxConfig {
   active         Boolean   @default(true)
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
+}
+
+// ---- Phase 4: Replies, Interviews, To-dos ----
+
+model ReplyMessage {
+  id                  String    @id @default(uuid())
+  gmailMessageId      String    @unique
+  gmailThreadId       String?
+  inReplyTo           String?
+  fromAddress         String
+  subject             String
+  snippet             String
+  bodyText            String
+  receivedAt          DateTime
+  jobId               String?   // null => unmatched, shown in triage list
+  matchMethod         String?   // thread_id | in_reply_to | sender_domain | subject | manual
+  classification      String    @default("other") // interview_invite | assessment | rejection | request_for_info | acknowledgement | other
+  confidence          Float     @default(0)
+  confirmed           Boolean   @default(false) // state changes are suggestions until confirmed
+  suggestedJobStatus  String?
+  inviteDetails       Json?     // { date, time, locationOrLink, deadline }
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@index([jobId])
+  @@index([confirmed, classification])
+  @@index([receivedAt])
+}
+
+model InterviewBrief {
+  id          String   @id @default(uuid())
+  jobId       String
+  replyId     String?
+  content     Json     // structured brief: role, company, postingSnapshot, sentPackage, inviteDetails, talkingPoints, likelyQuestions, questionsToAsk, companyNotes
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([jobId])
+}
+
+model TodoItem {
+  id          String    @id @default(uuid())
+  jobId       String?
+  replyId     String?
+  title       String
+  dueAt       DateTime?
+  completed   Boolean   @default(false)
+  source      String    @default("assessment") // assessment | handoff | manual
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([completed, dueAt])
 }

@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { InterviewBriefView } from './InterviewBriefView';
 
 type InviteDetails = { date?: string; time?: string; locationOrLink?: string; deadline?: string };
 type Reply = {
@@ -32,8 +33,8 @@ export function RepliesPanel() {
       fetch('/api/replies', { headers }).then((r) => r.json()),
       fetch('/api/replies?unmatched=true', { headers }).then((r) => r.json()),
     ]).then(([all, um]) => {
-      setReplies(all);
-      setUnmatched(um);
+      setReplies(Array.isArray(all) ? all : []);
+      setUnmatched(Array.isArray(um) ? um : []);
     }).finally(() => setLoading(false));
   };
 
@@ -59,6 +60,19 @@ export function RepliesPanel() {
 
   return (
     <div className="space-y-6">
+      {/* Interview Brief Modal */}
+      {briefReplyId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="relative max-h-[90vh] w-full max-w-2xl overflow-auto rounded-xl bg-white p-6 shadow-2xl">
+            <button
+              onClick={() => setBriefReplyId(null)}
+              className="absolute right-4 top-4 text-gray-400 hover:text-gray-600 text-lg font-bold"
+            >✕</button>
+            <InterviewBriefView replyId={briefReplyId} />
+          </div>
+        </div>
+      )}
+
       {/* Unmatched triage */}
       {unmatched.length > 0 && (
         <div className="rounded-xl border border-yellow-200 bg-yellow-50 p-4">

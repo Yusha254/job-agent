@@ -340,3 +340,63 @@ export type PipelineState = {
   questions: Array<Record<string, unknown>>;
   proposedFacts: Array<Record<string, unknown>>;
 };
+
+// --- Phase 5: Outreach Types ---
+
+export type OutreachTargetRecord = {
+  id: string;
+  name: string;
+  websiteUrl?: string;
+  storeUrl?: string;
+  notes: string;
+  status: 'DRAFT' | 'READY' | 'SENT' | 'REPLIED' | 'ARCHIVED';
+  createdAt: string;
+  updatedAt: string;
+  contacts?: OutreachContactRecord[];
+  drafts?: OutreachEmailDraftRecord[];
+};
+
+export type OutreachContactRecord = {
+  id: string;
+  targetId: string;
+  name: string;
+  email: string;
+  role?: string;
+  status: 'published' | 'inferred';
+  source: string;
+  sourceUrl?: string;
+  selected: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type OutreachEmailDraftRecord = {
+  id: string;
+  targetId: string;
+  contactId?: string;
+  subject: string;
+  bodyText: string;
+  originalNotes: string;
+  diff?: string;
+  status: 'DRAFT' | 'APPROVED' | 'SENT';
+  sentAt?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ContactCandidate = {
+  name: string;
+  email: string;
+  role?: string;
+  status: 'published' | 'inferred';
+  source: string;
+  sourceUrl?: string;
+};
+
+export type EmailPolishResult = {
+  subject: string;
+  suggestedSubjects: string[];
+  polishedBody: string;
+  diff: string;
+  originalNotes: string;
+};

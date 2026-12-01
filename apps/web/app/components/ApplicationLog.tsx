@@ -31,7 +31,10 @@ export function ApplicationLog() {
     setLoading(true);
     fetch(`/api/applications?page=${page}&pageSize=20`)
       .then((r) => r.json())
-      .then(setLog)
+      .then((data) => {
+        if (data && Array.isArray(data.entries)) setLog(data);
+        else setLog(null);
+      })
       .finally(() => setLoading(false));
   }, [page]);
 

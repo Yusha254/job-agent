@@ -18,6 +18,7 @@ import { PolicyPanel } from './components/PolicyPanel';
 import { RepliesPanel } from './components/RepliesPanel';
 import { ApplicationLog } from './components/ApplicationLog';
 import { InterviewBriefView } from './components/InterviewBriefView';
+import { OutreachWorkspace } from './components/OutreachWorkspace';
 
 type JobStatus = 'NEW' | 'EXTRACTED' | 'FILTERED_OUT' | 'REJECTED' | 'SCORED' | 'AWAITING_ANSWERS' | 'DRAFTED' | 'VERIFIED' | 'AWAITING_APPROVAL' | 'APPROVED' | 'HANDOFF' | 'SENT' | 'SKIPPED';
 type Job = {
@@ -255,6 +256,7 @@ export default function Home() {
           <PolicyPanel />
           <RepliesPanel />
           <ApplicationLog />
+          <OutreachWorkspace />
           <footer className="page-footer"><span>FIELDNOTE <i>·</i> YOUR APPLICATION WORKSPACE</span><span>Human judgment stays in the loop.</span></footer>
         </div>
       </section>

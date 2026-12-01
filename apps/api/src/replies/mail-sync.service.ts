@@ -25,7 +25,7 @@ export class MailSyncService {
   constructor(
     private readonly store: DatabaseStore,
     private readonly logger: StructuredLogger,
-  ) {}
+  ) { }
 
   /**
    * Ingest a raw Gmail message, match it to an application, save it and return the saved reply id.

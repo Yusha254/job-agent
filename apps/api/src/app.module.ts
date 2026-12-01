@@ -42,6 +42,9 @@ import { MailSyncService } from './replies/mail-sync.service';
 import { ReplyClassifierService } from './replies/reply-classifier.service';
 import { InterviewBriefService } from './replies/interview-brief.service';
 import { RepliesController } from './replies/replies.controller';
+import { OutreachController } from './outreach/outreach.controller';
+import { OutreachService } from './outreach/outreach.service';
+import { ContactFinderService } from './outreach/contact-finder.service';
 
 @Module({
   imports: [
@@ -60,6 +63,7 @@ import { RepliesController } from './replies/replies.controller';
     NotificationController,
     OutboxController,
     RepliesController,
+    OutreachController,
   ],
   providers: [
     JobPipelineService,
@@ -91,6 +95,8 @@ import { RepliesController } from './replies/replies.controller';
     MailSyncService,
     ReplyClassifierService,
     InterviewBriefService,
+    ContactFinderService,
+    OutreachService,
     {
       provide: APP_GUARD,
       useClass: AuthGuard,

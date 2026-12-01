@@ -19,7 +19,7 @@ export class InterviewBriefService {
     private readonly store: DatabaseStore,
     private readonly redaction: RedactionService,
     private readonly logger: StructuredLogger,
-  ) {}
+  ) { }
 
   /**
    * Generate an interview brief. Only when reply.classification === 'interview_invite'

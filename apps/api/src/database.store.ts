@@ -765,6 +765,181 @@ export class DatabaseStore extends PrismaClient implements OnModuleInit, OnModul
     return { total, page, pageSize, entries };
   }
 
+  // --- Phase 5: Outreach Workspace ---
+
+  async createOutreachTarget(data: {
+    name: string;
+    websiteUrl?: string;
+    storeUrl?: string;
+    notes?: string;
+  }) {
+    const row = await (this as any).outreachTarget.create({
+      data: {
+        name: data.name,
+        websiteUrl: data.websiteUrl,
+        storeUrl: data.storeUrl,
+        notes: data.notes ?? '',
+        status: 'DRAFT',
+      },
+      include: { contacts: true, drafts: true },
+    });
+    return this.outreachTargetFromRow(row);
+  }
+
+  async getOutreachTarget(id: string) {
+    const row = await (this as any).outreachTarget.findUnique({
+      where: { id },
+      include: { contacts: true, drafts: true },
+    });
+    return row ? this.outreachTargetFromRow(row) : null;
+  }
+
+  async listOutreachTargets(status?: string) {
+    const rows = await (this as any).outreachTarget.findMany({
+      where: status ? { status } : undefined,
+      orderBy: { createdAt: 'desc' },
+      include: { contacts: true, drafts: true },
+    });
+    return rows.map((r: any) => this.outreachTargetFromRow(r));
+  }
+
+  async updateOutreachTarget(
+    id: string,
+    data: Partial<{ name: string; websiteUrl: string; storeUrl: string; notes: string; status: string }>,
+  ) {
+    const row = await (this as any).outreachTarget.update({
+      where: { id },
+      data,
+      include: { contacts: true, drafts: true },
+    });
+    return this.outreachTargetFromRow(row);
+  }
+
+  async addOutreachContact(data: {
+    targetId: string;
+    name: string;
+    email: string;
+    role?: string;
+    status?: string;
+    source: string;
+    sourceUrl?: string;
+  }) {
+    const row = await (this as any).outreachContact.create({
+      data: {
+        targetId: data.targetId,
+        name: data.name,
+        email: data.email,
+        role: data.role,
+        status: data.status ?? 'published',
+        source: data.source,
+        sourceUrl: data.sourceUrl,
+      },
+    });
+    return this.outreachContactFromRow(row);
+  }
+
+  async listOutreachContacts(targetId: string) {
+    const rows = await (this as any).outreachContact.findMany({
+      where: { targetId },
+      orderBy: { createdAt: 'asc' },
+    });
+    return rows.map((r: any) => this.outreachContactFromRow(r));
+  }
+
+  async selectOutreachContact(targetId: string, contactId: string) {
+    await (this as any).outreachContact.updateMany({
+      where: { targetId },
+      data: { selected: false },
+    });
+    const updated = await (this as any).outreachContact.update({
+      where: { id: contactId },
+      data: { selected: true },
+    });
+    return this.outreachContactFromRow(updated);
+  }
+
+  async createOutreachEmailDraft(data: {
+    targetId: string;
+    contactId?: string;
+    subject: string;
+    bodyText: string;
+    originalNotes: string;
+    diff?: string;
+  }) {
+    const row = await (this as any).outreachEmailDraft.create({
+      data: {
+        targetId: data.targetId,
+        contactId: data.contactId,
+        subject: data.subject,
+        bodyText: data.bodyText,
+        originalNotes: data.originalNotes,
+        diff: data.diff,
+        status: 'DRAFT',
+      },
+    });
+    return this.outreachDraftFromRow(row);
+  }
+
+  async getOutreachEmailDraft(id: string) {
+    const row = await (this as any).outreachEmailDraft.findUnique({ where: { id } });
+    return row ? this.outreachDraftFromRow(row) : null;
+  }
+
+  async updateOutreachEmailDraft(
+    id: string,
+    data: Partial<{ subject: string; bodyText: string; diff: string; status: string; sentAt: Date }>,
+  ) {
+    const row = await (this as any).outreachEmailDraft.update({ where: { id }, data });
+    return this.outreachDraftFromRow(row);
+  }
+
+  private outreachTargetFromRow(r: any) {
+    return {
+      id: r.id,
+      name: r.name,
+      websiteUrl: r.websiteUrl ?? undefined,
+      storeUrl: r.storeUrl ?? undefined,
+      notes: r.notes,
+      status: r.status,
+      createdAt: r.createdAt.toISOString(),
+      updatedAt: r.updatedAt.toISOString(),
+      contacts: (r.contacts ?? []).map((c: any) => this.outreachContactFromRow(c)),
+      drafts: (r.drafts ?? []).map((d: any) => this.outreachDraftFromRow(d)),
+    };
+  }
+
+  private outreachContactFromRow(r: any) {
+    return {
+      id: r.id,
+      targetId: r.targetId,
+      name: r.name,
+      email: r.email,
+      role: r.role ?? undefined,
+      status: r.status,
+      source: r.source,
+      sourceUrl: r.sourceUrl ?? undefined,
+      selected: r.selected,
+      createdAt: r.createdAt.toISOString(),
+      updatedAt: r.updatedAt.toISOString(),
+    };
+  }
+
+  private outreachDraftFromRow(r: any) {
+    return {
+      id: r.id,
+      targetId: r.targetId,
+      contactId: r.contactId ?? undefined,
+      subject: r.subject,
+      bodyText: r.bodyText,
+      originalNotes: r.originalNotes,
+      diff: r.diff ?? undefined,
+      status: r.status,
+      sentAt: r.sentAt?.toISOString(),
+      createdAt: r.createdAt.toISOString(),
+      updatedAt: r.updatedAt.toISOString(),
+    };
+  }
+
   private normalizeLegacySettings(settings?: Partial<UserSettings> & { homeLocation?: string }): UserSettings {
     const legacyLocation = settings?.homeLocation?.split(',').map((part) => part.trim()) ?? [];
     const homeCity = settings?.homeCity ?? (legacyLocation.length > 1 ? legacyLocation[0] : '');

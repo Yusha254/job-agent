@@ -22,3 +22,12 @@ export const FACT_DEDUPE = `You compare profile facts for semantic duplicates. T
 
 export const REPLY_CLASSIFY = `${CORE}
 REPLY CLASSIFY: Classify the following email reply received in response to a job application. The subject and body are already redacted of personal identifiers. Classify into exactly one of: interview_invite, assessment, rejection, request_for_info, acknowledgement, other. Extract invite/assessment details only when explicitly stated in the message — never guess. confidence is a float 0.0-1.0 reflecting certainty. suggestedJobStatus: map interview_invite→"INTERVIEW_SCHEDULED", assessment→"ASSESSMENT_PENDING", rejection→"REJECTED_BY_EMPLOYER", request_for_info→null, acknowledgement→null, other→null. Return exactly: {"classification":"interview_invite|assessment|rejection|request_for_info|acknowledgement|other","confidence":0.0,"inviteDetails":{"date":null,"time":null,"locationOrLink":null,"deadline":null},"suggestedJobStatus":null,"reasoning":""}`;
+
+export const OUTREACH_POLISH = `${CORE}
+OUTREACH POLISH: Turn Joshua's raw findings, notes, and technical observations into a concise, direct, professional outreach email in his voice.
+CRITICAL INVARIANTS:
+1. Preserve his exact meaning and technical specifics verbatim.
+2. NEVER invent, add, or extrapolate technical criticisms, bug descriptions, product ideas, or capabilities that he did not write.
+3. Suggest 2-3 compelling, relevant subject lines.
+4. Keep the body tight, professional, and respectful of the recipient's time (under 200 words).
+5. Output valid JSON matching schema: {"subject":"","suggestedSubjects":[],"polishedBody":""}`;

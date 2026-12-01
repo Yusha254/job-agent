@@ -410,3 +410,61 @@ model TodoItem {
 
   @@index([completed, dueAt])
 }
+
+// --- Phase 5: Outreach Workspace ---
+
+model OutreachTarget {
+  id          String    @id @default(uuid())
+  name        String    // App or product name
+  websiteUrl  String?
+  storeUrl    String?
+  notes       String    @default("") // Joshua's findings, bugs, technical criticism
+  status      String    @default("DRAFT") // DRAFT | READY | SENT | REPLIED | ARCHIVED
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  contacts    OutreachContact[]
+  drafts      OutreachEmailDraft[]
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+model OutreachContact {
+  id          String    @id @default(uuid())
+  targetId    String
+  name        String
+  email       String
+  role        String?
+  status      String    @default("published") // published | inferred
+  source      String    // website | store_listing | github | manual
+  sourceUrl   String?
+  selected    Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  target      OutreachTarget @relation(fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@index([targetId])
+  @@index([email])
+}
+
+model OutreachEmailDraft {
+  id            String    @id @default(uuid())
+  targetId      String
+  contactId     String?
+  subject       String
+  bodyText      String
+  originalNotes String    // snapshot of notes polished from
+  diff          String?   // human-readable diff
+  status        String    @default("DRAFT") // DRAFT | APPROVED | SENT
+  sentAt        DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  target        OutreachTarget @relation(fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@index([targetId])
+  @@index([status])
+}
+

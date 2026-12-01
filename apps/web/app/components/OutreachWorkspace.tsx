@@ -74,10 +74,12 @@ export function OutreachWorkspace() {
         const list: Target[] = Array.isArray(data) ? data : [];
         setTargets(list);
         if (list.length > 0 && !selectedTargetId) {
-          setSelectedTargetId(list[0].id);
-          setActiveNotes(list[0].notes);
-          if (list[0].drafts?.length > 0) {
-            setActiveDraft(list[0].drafts[list[0].drafts.length - 1]);
+          const first = list[0];
+          setSelectedTargetId(first.id);
+          setActiveNotes(first.notes);
+          const drafts = first.drafts ?? [];
+          if (drafts.length > 0) {
+            setActiveDraft(drafts[drafts.length - 1]);
           }
         }
       }

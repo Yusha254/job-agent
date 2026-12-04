@@ -47,6 +47,12 @@ export class SystemService {
     }
 
     const geminiKeyConfigured = Boolean(process.env.LLM_API_KEY && process.env.LLM_API_KEY.trim().length > 0);
+    const gmailConfigured = Boolean(
+      process.env.GMAIL_ACCESS_TOKEN ||
+        (process.env.GMAIL_CLIENT_ID &&
+          process.env.GMAIL_CLIENT_SECRET &&
+          process.env.GMAIL_REFRESH_TOKEN),
+    );
 
     return {
       status: dbStatus === 'healthy' ? 'ok' : 'degraded',
@@ -55,6 +61,7 @@ export class SystemService {
         database: dbStatus,
         redis: redisStatus,
         llmKeyConfigured: geminiKeyConfigured,
+        gmailConfigured,
       },
     };
   }

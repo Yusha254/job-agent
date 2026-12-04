@@ -468,3 +468,70 @@ model OutreachEmailDraft {
   @@index([status])
 }
 
+// ---- Phase 6: Learning Loop, Proposals, Regression ----
+
+model LearningSignal {
+  id             String   @id @default(uuid())
+  type           String   // approve | skip | edit | answer | outcome | send
+  jobId          String?
+  source         String?
+  value          String?
+  reasonCategory String?
+  reasonText     String?
+  metadata       Json?
+  createdAt      DateTime @default(now())
+
+  @@index([type, createdAt])
+  @@index([jobId])
+}
+
+model LearningProposal {
+  id             String    @id @default(uuid())
+  type           String    // policy_threshold | voice_note | source_change | profile_gap | prompt_regression
+  status         String    @default("proposed") // proposed | approved | rejected | reverted
+  title          String
+  summary        String
+  evidence       Json
+  proposedChange Json
+  currentValue   Json?
+  appliedChange  Json?
+  history        Json?
+  sampleSize     Int
+  minSampleSize  Int
+  version        Int       @default(1)
+  approvedAt     DateTime?
+  revertedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([type, status])
+  @@index([createdAt])
+}
+
+model RegressionCase {
+  id            String   @id @default(uuid())
+  jobId         String?
+  kind          String   @default("decision") // decision | policy
+  input         Json
+  expected      Json
+  promptVersion String?
+  policyHash    String?
+  createdAt     DateTime @default(now())
+
+  @@index([kind])
+  @@index([jobId])
+}
+
+model RegressionRun {
+  id        String   @id @default(uuid())
+  trigger   String   // prompt_change | policy_change | manual
+  status    String   // passed | failed
+  total     Int
+  passed    Int
+  failed    Int
+  details   Json?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+

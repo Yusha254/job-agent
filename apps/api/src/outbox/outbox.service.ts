@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseStore } from '../database.store';
 import { NotificationService } from '../notifications/notification.service';
 import { OutboxStatus, PolicyConfig } from '../pipeline.types';
+import { LearningService } from '../learning/learning.service';
 
 export interface PrepareOutboxInput {
   jobId: string;
@@ -28,6 +29,7 @@ export class OutboxService {
   constructor(
     private readonly store: DatabaseStore,
     private readonly notifications: NotificationService,
+    private readonly learning: LearningService,
   ) {}
 
   // --- HARD INVARIANTS checked before every outbox write ---
@@ -121,6 +123,31 @@ export class OutboxService {
   }
 
   /**
+   * Cancel every approved message still inside its veto window.
+   * Called when auto-send is switched off or the kill switch is activated.
+   */
+  async cancelScheduledAutoSends(reason = 'Auto-send disabled'): Promise<{ cancelled: number }> {
+    const approved = await this.store.listOutboxByStatus('APPROVED');
+    const now = Date.now();
+    const scheduled = approved.filter(
+      (msg) => msg.scheduledFor && new Date(msg.scheduledFor).getTime() > now,
+    );
+
+    for (const msg of scheduled) {
+      await this.store.updateOutboxStatus(msg.id, 'VETO_CANCELLED', { failureReason: reason });
+      await this.store.createSendLog({
+        outboxId: msg.id,
+        jobId: msg.jobId,
+        event: 'veto_cancelled',
+        detail: reason,
+      });
+      this.logger.log(`[outbox] cancelled veto-window message outboxId=${msg.id}`);
+    }
+
+    return { cancelled: scheduled.length };
+  }
+
+  /**
    * Execute send for an APPROVED outbox message.
    * Writes SENDING *before* the network call, then SENT or FAILED after.
    * Gmail token must be provided by caller (not stored here).
@@ -185,6 +212,7 @@ export class OutboxService {
         gmailThreadId: result.threadId,
       });
       await this.store.createSendLog({ outboxId, jobId: msg.jobId, event: 'sent', detail: result.gmailMessageId });
+      await this.markJobSent(msg.jobId);
       this.logger.log(`[outbox] sent outboxId=${outboxId} gmailMsgId=${result.gmailMessageId}`);
       return { success: true, status: 'SENT', gmailMessageId: result.gmailMessageId };
 
@@ -201,6 +229,16 @@ export class OutboxService {
       this.logger.error(`[outbox] send failed outboxId=${outboxId}: ${reason}`);
       return { success: false, status: 'FAILED', failureReason: reason };
     }
+  }
+
+  private async markJobSent(jobId: string): Promise<void> {
+    const job = await this.store.getJob(jobId);
+    if (!job || job.status === 'SENT') return;
+    job.status = 'SENT';
+    job.updatedAt = new Date().toISOString();
+    await this.store.updateJob(jobId, job);
+    await this.store.lockPackageForJob(jobId);
+    await this.learning.recordDecision(job, 'sent');
   }
 
   /**
@@ -224,6 +262,7 @@ export class OutboxService {
             gmailThreadId: found.threadId,
           });
           await this.store.createSendLog({ outboxId: msg.id, jobId: msg.jobId, event: 'sent', detail: `reconciler confirmed ${found.gmailMessageId}` });
+          await this.markJobSent(msg.jobId);
           this.logger.log(`[outbox] reconciler confirmed sent for outboxId=${msg.id}`);
         } else {
           // Not found in Sent — mark FAILED so user can retry

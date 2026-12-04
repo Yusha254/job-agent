@@ -8,6 +8,11 @@
     "typecheck": "prisma generate && tsc --noEmit",
     "test:phase0": "node test/run-phase0-tests.js",
     "test:phase1": "node test/run-phase1-tests.js",
+    "test:phase2": "node test/run-phase2-tests.js",
+    "test:phase3": "node test/run-phase3-tests.js",
+    "test:phase4": "node test/run-phase4-tests.js",
+    "test:phase5": "node test/run-phase5-tests.js",
+    "test:phase6": "node test/run-phase6-tests.js",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev --schema prisma/schema.prisma",
     "db:deploy": "prisma migrate deploy"

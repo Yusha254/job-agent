@@ -2,12 +2,14 @@ import { Controller, Get, Post, Patch, Param, Body, Query, BadRequestException }
 import { OutboxService } from './outbox.service';
 import { PolicyService } from './policy.service';
 import { PolicyConfig, OutboxStatus } from '../pipeline.types';
+import { LearningService } from '../learning/learning.service';
 
 @Controller()
 export class OutboxController {
   constructor(
     private readonly outbox: OutboxService,
     private readonly policy: PolicyService,
+    private readonly learning: LearningService,
   ) {}
 
   // --- Policy ---
@@ -18,8 +20,20 @@ export class OutboxController {
   }
 
   @Patch('policy')
-  updatePolicy(@Body() body: Partial<PolicyConfig>) {
-    return this.policy.update(body);
+  async updatePolicy(@Body() body: Partial<PolicyConfig>) {
+    const before = await this.policy.get();
+    const updated = await this.policy.update(body);
+    const autoSendDisabled =
+      (before.autoSendTopBand && !updated.autoSendTopBand) ||
+      (before.autoSendMidBand && !updated.autoSendMidBand);
+    const killSwitchEnabled = !before.killSwitch && updated.killSwitch;
+    if (autoSendDisabled || killSwitchEnabled) {
+      await this.outbox.cancelScheduledAutoSends(
+        killSwitchEnabled ? 'Kill switch activated' : 'Auto-send disabled',
+      );
+    }
+    await this.learning.runRegression('policy_change');
+    return updated;
   }
 
   @Post('policy/simulate')

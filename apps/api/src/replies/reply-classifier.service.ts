@@ -6,6 +6,7 @@ import { RedactionService } from '../redaction/redaction.service';
 import { REPLY_CLASSIFY } from '../pipeline-prompts';
 import { ReplyClassification, InviteDetails } from '../pipeline.types';
 import { StructuredLogger } from '../common/logger.service';
+import { LearningService } from '../learning/learning.service';
 
 const ClassifySchema = z.object({
   classification: z.enum(['interview_invite', 'assessment', 'rejection', 'request_for_info', 'acknowledgement', 'other']),
@@ -29,6 +30,7 @@ export class ReplyClassifierService {
     private readonly store: DatabaseStore,
     private readonly redaction: RedactionService,
     private readonly logger: StructuredLogger,
+    private readonly learning: LearningService,
   ) {}
 
   async classify(replyId: string): Promise<ClassifyResult> {
@@ -73,7 +75,14 @@ export class ReplyClassifierService {
 
   async confirmClassification(replyId: string): Promise<void> {
     // Mark confirmed — does NOT auto-update job status
+    const reply = await this.store.getReply(replyId);
     await this.store.updateReply(replyId, { confirmed: true });
+    if (reply) {
+      await this.learning.recordOutcomeSignal(reply.jobId ?? undefined, reply.classification, {
+        replyId,
+        confidence: reply.confidence,
+      });
+    }
     this.logger.log('reply_confirmed', { replyId });
   }
 }

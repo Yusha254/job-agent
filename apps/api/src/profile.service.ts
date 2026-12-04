@@ -6,10 +6,16 @@ import type { UploadedDocument } from './document-reader';
 import { FACT_DEDUPE, PROFILE_IMPORT } from './pipeline-prompts';
 import { ModelClient } from './model-client';
 import { ProfileLine, StructuredFactDetail } from './pipeline.types';
+import { LearningService } from './learning/learning.service';
 
 @Injectable()
 export class ProfileService {
-  constructor(private readonly store: DatabaseStore, private readonly model: ModelClient, private readonly documents: DocumentReader) {}
+  constructor(
+    private readonly store: DatabaseStore,
+    private readonly model: ModelClient,
+    private readonly documents: DocumentReader,
+    private readonly learning: LearningService,
+  ) {}
 
   async list() {
     return this.store.listProfile();
@@ -252,6 +258,7 @@ export class ProfileService {
 
   async recordDraftEdit(jobId: string, field: string, beforeText: string, afterText: string) {
     const diff = await this.store.recordEditDiff({ jobId, field, beforeText, afterText });
+    await this.learning.recordEditSignal(jobId, field);
     const proposals: Array<{ category: string; rule: string }> = [];
 
     // Deterministic style signal extraction from edit diffs

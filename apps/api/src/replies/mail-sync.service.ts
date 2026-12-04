@@ -31,12 +31,16 @@ export class MailSyncService {
    * Ingest a raw Gmail message, match it to an application, save it and return the saved reply id.
    * Never stores or forwards non-job-related messages to LLM.
    */
-  async ingest(raw: RawGmailMessage): Promise<{ replyId: string; matchResult: MatchResult }> {
+  async ingest(raw: RawGmailMessage): Promise<{ replyId: string; matchResult: MatchResult; duplicate: boolean }> {
     // Check for exact duplicate by gmailMessageId
     const existing = await this.store.listReplies({});
     const dup = (existing as any[]).find((r) => r.gmailMessageId === raw.gmailMessageId);
     if (dup) {
-      return { replyId: dup.id, matchResult: { jobId: dup.jobId, matchMethod: dup.matchMethod ?? 'unmatched' } };
+      return {
+        replyId: dup.id,
+        matchResult: { jobId: dup.jobId, matchMethod: dup.matchMethod ?? 'unmatched' },
+        duplicate: true,
+      };
     }
 
     const matchResult = await this.matchToJob(raw);
@@ -53,8 +57,11 @@ export class MailSyncService {
       matchMethod: matchResult.matchMethod,
     });
 
+    if (matchResult.jobId) {
+      await this.store.cancelFollowUpsForJob(matchResult.jobId);
+    }
     this.logger.log('reply_ingested', { replyId: reply.id, matchMethod: matchResult.matchMethod, jobId: matchResult.jobId });
-    return { replyId: reply.id, matchResult };
+    return { replyId: reply.id, matchResult, duplicate: false };
   }
 
   private async matchToJob(raw: RawGmailMessage): Promise<MatchResult> {
@@ -94,6 +101,8 @@ export class MailSyncService {
   }
 
   async linkReplyToJob(replyId: string, jobId: string) {
-    return this.store.updateReply(replyId, { jobId, matchMethod: 'manual' });
+    const reply = await this.store.updateReply(replyId, { jobId, matchMethod: 'manual' });
+    await this.store.cancelFollowUpsForJob(jobId);
+    return reply;
   }
 }

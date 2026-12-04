@@ -35,7 +35,9 @@ type PerformanceBand = {
   band: string;
   sent: number;
   replied: number;
+  replyRate: number;
   interviewed: number;
+  interviewRate: number;
   editRate: number;
   verifierIssues: number;
 };
@@ -96,6 +98,7 @@ export function PolicyPanel() {
       });
       if (res.ok) {
         setPolicy(await res.json());
+        await load();
         setMsg('Policy saved and audited.');
       } else {
         const err = await res.json().catch(() => ({}));
@@ -119,7 +122,8 @@ export function PolicyPanel() {
       });
       if (res.ok) {
         setPolicy(await res.json());
-        setMsg(next.killSwitch ? 'Kill switch ACTIVATED — sending halted.' : 'Kill switch deactivated.');
+        await load();
+        setMsg(next.killSwitch ? 'Kill switch activated — sending halted.' : 'Kill switch deactivated.');
       }
     } finally {
       setBusy(false);
@@ -129,21 +133,21 @@ export function PolicyPanel() {
   if (!policy) return null;
 
   return (
-    <section className="workflow-section" id="policy" style={{ marginTop: '24px' }}>
+    <section className="workflow-section" id="policy">
       <div className="section-title">
         <div>
-          <div className="eyebrow">AUTOMATION & GUARDRAILS</div>
+          <div className="eyebrow">AUTOMATION &amp; GUARDRAILS</div>
           <h2 style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Sliders size={18} /> Policy Matrix & Simulator
+            <Sliders size={17} /> Policy matrix &amp; simulator
           </h2>
         </div>
         <button
-          className={policy.killSwitch ? 'primary-button' : 'secondary-button'}
-          style={policy.killSwitch ? { background: '#b42318', borderColor: '#b42318' } : {}}
+          className={policy.killSwitch ? 'danger-button' : 'secondary-button'}
           disabled={busy}
           onClick={() => void toggleKillSwitch()}
         >
-          <AlertOctagon size={15} /> {policy.killSwitch ? 'Kill Switch: ON (Resume)' : 'Kill Switch: OFF'}
+          <AlertOctagon size={15} />
+          {policy.killSwitch ? 'Resume sending' : 'Kill switch'}
         </button>
       </div>
 
@@ -152,39 +156,78 @@ export function PolicyPanel() {
       </p>
 
       {msg && (
-        <div style={{ marginBottom: '12px', padding: '8px 12px', borderRadius: '6px', background: '#f5f7f5', border: '1px solid #d5ddd6', fontSize: '0.86rem' }}>
+        <div className={`panel-callout${policy.killSwitch ? ' critical' : ' info'}`} role="status">
           {msg}
         </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px', marginTop: '12px' }}>
-        <label style={{ display: 'grid', gap: '4px', fontSize: '0.85rem' }}>
-          <span>Top band min score (≥)</span>
-          <input type="number" value={policy.topBandMin} onChange={(e) => setPolicy({ ...policy, topBandMin: Number(e.target.value) })} style={{ padding: '6px 8px', borderRadius: '6px', border: '1px solid #ccc' }} />
+      {policy.killSwitch && (
+        <div className="panel-callout critical" style={{ marginTop: 10 }}>
+          <div className="panel-callout-title">Sending is paused</div>
+          All outbound mail is halted until you resume. Drafts and reviews still work.
+        </div>
+      )}
+
+      <div className="panel-grid" style={{ marginTop: 14 }}>
+        <label className="panel-field">
+          <span>Top band minimum (≥)</span>
+          <input
+            type="number"
+            value={policy.topBandMin}
+            onChange={(e) => setPolicy({ ...policy, topBandMin: Number(e.target.value) })}
+          />
         </label>
-        <label style={{ display: 'grid', gap: '4px', fontSize: '0.85rem' }}>
-          <span>Mid band min score (≥)</span>
-          <input type="number" value={policy.midBandMin} onChange={(e) => setPolicy({ ...policy, midBandMin: Number(e.target.value) })} style={{ padding: '6px 8px', borderRadius: '6px', border: '1px solid #ccc' }} />
+        <label className="panel-field">
+          <span>Mid band minimum (≥)</span>
+          <input
+            type="number"
+            value={policy.midBandMin}
+            onChange={(e) => setPolicy({ ...policy, midBandMin: Number(e.target.value) })}
+          />
         </label>
-        <label style={{ display: 'grid', gap: '4px', fontSize: '0.85rem' }}>
-          <span>Low band min score (≥)</span>
-          <input type="number" value={policy.lowBandMin} onChange={(e) => setPolicy({ ...policy, lowBandMin: Number(e.target.value) })} style={{ padding: '6px 8px', borderRadius: '6px', border: '1px solid #ccc' }} />
+        <label className="panel-field">
+          <span>Low band minimum (≥)</span>
+          <input
+            type="number"
+            value={policy.lowBandMin}
+            onChange={(e) => setPolicy({ ...policy, lowBandMin: Number(e.target.value) })}
+          />
         </label>
-        <label style={{ display: 'grid', gap: '4px', fontSize: '0.85rem' }}>
+        <label className="panel-field">
           <span>Daily send cap (max 20)</span>
-          <input type="number" value={policy.dailySendCap} onChange={(e) => setPolicy({ ...policy, dailySendCap: Number(e.target.value) })} style={{ padding: '6px 8px', borderRadius: '6px', border: '1px solid #ccc' }} />
+          <input
+            type="number"
+            value={policy.dailySendCap}
+            onChange={(e) => setPolicy({ ...policy, dailySendCap: Number(e.target.value) })}
+          />
         </label>
-        <label style={{ display: 'grid', gap: '4px', fontSize: '0.85rem' }}>
+        <label className="panel-field">
           <span>Veto window (hours)</span>
-          <input type="number" value={policy.vetoWindowHours} onChange={(e) => setPolicy({ ...policy, vetoWindowHours: Number(e.target.value) })} style={{ padding: '6px 8px', borderRadius: '6px', border: '1px solid #ccc' }} />
+          <input
+            type="number"
+            value={policy.vetoWindowHours}
+            onChange={(e) => setPolicy({ ...policy, vetoWindowHours: Number(e.target.value) })}
+          />
         </label>
-        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.85rem', paddingTop: '18px' }}>
-          <input type="checkbox" checked={policy.autoSendTopBand} onChange={(e) => setPolicy({ ...policy, autoSendTopBand: e.target.checked })} />
-          <span>Auto-send Top band (after veto)</span>
+        <label className="panel-field checkbox">
+          <input
+            type="checkbox"
+            checked={policy.autoSendTopBand}
+            onChange={(e) => setPolicy({ ...policy, autoSendTopBand: e.target.checked })}
+          />
+          <span>Auto-send top band after veto</span>
+        </label>
+        <label className="panel-field checkbox">
+          <input
+            type="checkbox"
+            checked={policy.autoSendMidBand}
+            onChange={(e) => setPolicy({ ...policy, autoSendMidBand: e.target.checked })}
+          />
+          <span>Auto-send mid band after veto</span>
         </label>
       </div>
 
-      <div style={{ display: 'flex', gap: '8px', marginTop: '14px' }}>
+      <div className="panel-actions">
         <button className="secondary-button" disabled={busy} onClick={() => void simulate()}>
           <Play size={14} /> What-if simulate
         </button>
@@ -194,39 +237,72 @@ export function PolicyPanel() {
       </div>
 
       {sim && (
-        <div style={{ marginTop: '14px', padding: '12px', borderRadius: '8px', background: '#f8faf8', border: '1px solid #dfe5e0', fontSize: '0.86rem' }}>
-          <strong>Simulator Replay ({sim.totalJobs} scored jobs)</strong>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px', marginTop: '8px' }}>
-            <div><strong>Top:</strong> {sim.bands.top.count} ({sim.bands.top.action})</div>
-            <div><strong>Mid:</strong> {sim.bands.mid.count} ({sim.bands.mid.action})</div>
-            <div><strong>Low:</strong> {sim.bands.low.count} ({sim.bands.low.action})</div>
-            <div><strong>Below:</strong> {sim.bands.below.count} ({sim.bands.below.action})</div>
+        <div className="panel-block">
+          <div className="panel-block-title">
+            <BarChart3 size={14} /> Simulator replay · {sim.totalJobs} scored role{sim.totalJobs === 1 ? '' : 's'}
           </div>
-          <div style={{ marginTop: '6px', color: '#555' }}>
-            Auto-send: {sim.wouldAutoSend} · Require approval: {sim.wouldRequireApproval} · Archive: {sim.wouldArchive}
+          <div className="panel-grid stats">
+            {(
+              [
+                ['Top', sim.bands.top],
+                ['Mid', sim.bands.mid],
+                ['Low', sim.bands.low],
+                ['Below', sim.bands.below],
+              ] as const
+            ).map(([label, band]) => (
+              <div className="panel-card" key={label}>
+                <div className="panel-card-title">{label}</div>
+                <strong style={{ fontSize: 18, display: 'block', marginTop: 4 }}>{band.count}</strong>
+                <small className="panel-meta">{band.action}</small>
+              </div>
+            ))}
+          </div>
+          <div className="panel-note">
+            <ShieldCheck size={13} />
+            <span>
+              Would auto-send {sim.wouldAutoSend} · require approval {sim.wouldRequireApproval} · archive{' '}
+              {sim.wouldArchive}
+            </span>
           </div>
         </div>
       )}
 
       {perf.length > 0 && (
-        <div style={{ marginTop: '16px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.85rem', fontWeight: 600, marginBottom: '6px' }}>
-            <BarChart3 size={15} /> Band Performance
+        <div className="panel-block">
+          <div className="panel-block-title">
+            <BarChart3 size={14} /> Band performance
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px', fontSize: '0.82rem' }}>
-            {perf.map((b) => (
-              <div key={b.band} style={{ padding: '8px', borderRadius: '6px', border: '1px solid #eee', background: '#fff' }}>
-                <strong style={{ textTransform: 'uppercase' }}>{b.band}</strong>
-                <div>Sent: {b.sent}</div>
-                <div>Verifier issues: {b.verifierIssues}</div>
+          <div className="panel-grid stats">
+            {perf.map((band) => (
+              <div className="panel-card" key={band.band}>
+                <div className="panel-card-title" style={{ textTransform: 'uppercase' }}>{band.band}</div>
+                <div className="panel-row-main" style={{ marginTop: 6 }}>
+                  {(
+                    [
+                      ['Sent', band.sent],
+                      ['Replied', `${band.replied} (${Math.round(band.replyRate * 100)}%)`],
+                      ['Interviewed', `${band.interviewed} (${Math.round(band.interviewRate * 100)}%)`],
+                      ['Edit rate', `${Math.round(band.editRate * 100)}%`],
+                      ['Verifier issues', band.verifierIssues],
+                    ] as const
+                  ).map(([label, value]) => (
+                    <span key={label} style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+                      {label} <strong>{value}</strong>
+                    </span>
+                  ))}
+                </div>
               </div>
             ))}
           </div>
         </div>
       )}
 
-      <div style={{ marginTop: '10px', fontSize: '0.78rem', color: '#666', display: 'flex', alignItems: 'center', gap: '6px' }}>
-        <ShieldCheck size={13} /> Hard invariants: Verifier pass + content hash match required; outreach never auto-sent; forms/tests always hand-off.
+      <div className="panel-note">
+        <ShieldCheck size={13} />
+        <span>
+          Hard invariants: verifier pass plus content-hash match are required; outreach is never auto-sent; forms
+          and tests always hand off to you.
+        </span>
       </div>
     </section>
   );

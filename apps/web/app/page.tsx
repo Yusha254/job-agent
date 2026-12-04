@@ -16,6 +16,7 @@ import { PackagePreview } from './components/PackagePreview';
 import { OutboxPanel } from './components/OutboxPanel';
 import { PolicyPanel } from './components/PolicyPanel';
 import { RepliesPanel } from './components/RepliesPanel';
+import { LearningPanel } from './components/LearningPanel';
 import { ApplicationLog } from './components/ApplicationLog';
 import { InterviewBriefView } from './components/InterviewBriefView';
 import { OutreachWorkspace } from './components/OutreachWorkspace';
@@ -78,8 +79,12 @@ export default function Home() {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [compose, setCompose] = useState(false);
+  const [composeError, setComposeError] = useState('');
   const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
   const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [skipTarget, setSkipTarget] = useState('');
+  const [skipCategory, setSkipCategory] = useState('not_interested');
+  const [skipNote, setSkipNote] = useState('');
 
   async function refresh() {
     const result = await request<Dashboard>('/dashboard');
@@ -99,15 +104,54 @@ export default function Home() {
   async function createJob(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    await act('create', async () => {
-      const file = form.get('file');
-      const hasFile = file instanceof File && file.size > 0;
-      const job = await request<Job>('/jobs', {
-        method: 'POST',
-        body: hasFile ? form : JSON.stringify({ posting: form.get('posting'), sourceUrl: form.get('sourceUrl'), applyUrl: form.get('applyUrl') }),
+    const file = form.get('file');
+    const hasFile = file instanceof File && file.size > 0;
+    const posting = String(form.get('posting') ?? '').trim();
+    const sourceUrl = String(form.get('sourceUrl') ?? '').trim();
+    const applyUrl = String(form.get('applyUrl') ?? '').trim();
+
+    setComposeError('');
+    if (!hasFile && !posting && !sourceUrl) {
+      setComposeError('Paste the posting, add a posting link, or attach a document/screenshot.');
+      return;
+    }
+
+    setBusy('create');
+    try {
+      let job: Job;
+
+      // A link on its own has to be fetched by Quick Capture; /jobs requires posting text.
+      if (!hasFile && !posting && sourceUrl) {
+        const capture = new FormData();
+        capture.append('url', sourceUrl);
+        if (applyUrl) capture.append('applyUrl', applyUrl);
+        capture.append('autoProcess', 'false');
+        job = await request<Job>('/discovery/quick-capture', { method: 'POST', body: capture });
+      } else {
+        job = await request<Job>('/jobs', {
+          method: 'POST',
+          body: hasFile
+            ? form
+            : JSON.stringify({ posting, sourceUrl, applyUrl }),
+        });
+      }
+
+      // Show the new role immediately; refresh reconciles scores and counts.
+      setData((current) => ({
+        ...current,
+        jobs: [job, ...current.jobs.filter((existing) => existing.id !== job.id)],
+      }));
+      setSelectedId(job.id);
+      setCompose(false);
+      setComposeError('');
+      void refresh().catch((reason) => {
+        setError(reason instanceof Error ? reason.message : 'Added the role, but the workspace could not refresh.');
       });
-      setSelectedId(job.id); setCompose(false);
-    });
+    } catch (reason) {
+      setComposeError(reason instanceof Error ? reason.message : 'Could not add this role.');
+    } finally {
+      setBusy('');
+    }
   }
 
   async function batchQuestions() {
@@ -126,6 +170,19 @@ export default function Home() {
 
   async function addProfile(text: string) {
     await act('profile', () => request('/profile', { method: 'POST', body: JSON.stringify({ text, section: 'Experience' }) }));
+  }
+
+  async function skipJob(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const id = skipTarget;
+    if (!id) return;
+    await act('skip', () => request(`/jobs/${id}/skip`, {
+      method: 'POST',
+      body: JSON.stringify({ reasonCategory: skipCategory, reasonText: skipNote.trim() || undefined }),
+    }));
+    setSkipTarget('');
+    setSkipCategory('not_interested');
+    setSkipNote('');
   }
 
   async function importCV(file: File) {
@@ -182,7 +239,7 @@ export default function Home() {
             jobs={data.jobs}
             onSelect={(id) => setSelectedId(id)}
             onApprove={(id) => act('approve', () => request(`/jobs/${id}/approve`, { method: 'POST' }))}
-            onSkip={(id) => act('skip', () => request(`/jobs/${id}/skip`, { method: 'POST' }))}
+            onSkip={(id) => { setSkipTarget(id); setSkipCategory('not_interested'); setSkipNote(''); }}
           />
 
           <div className="workspace-grid">
@@ -222,7 +279,7 @@ export default function Home() {
                 <div className="detail-actions">
                   {nextAction && <button className="primary-button full" onClick={nextAction.run} disabled={Boolean(busy)}>{busy === selected.id ? <LoaderCircle className="spin" size={16} /> : <nextAction.icon size={16} />}{nextAction.label}</button>}
                   {selected.status === 'AWAITING_ANSWERS' && <button className="primary-button full" onClick={batchQuestions} disabled={Boolean(busy)}>{busy === 'questions' ? <LoaderCircle className="spin" size={16} /> : <CircleHelp size={16} />}Build shared question batch</button>}
-                  {!['SENT', 'SKIPPED', 'FILTERED_OUT', 'REJECTED', 'APPROVED'].includes(selected.status) && <button className="quiet-action" onClick={() => act(selected.id, () => request(`/jobs/${selected.id}/skip`, { method: 'POST' }))} disabled={Boolean(busy)}>Skip this role</button>}
+                  {!['SENT', 'SKIPPED', 'FILTERED_OUT', 'REJECTED', 'APPROVED'].includes(selected.status) && <button className="quiet-action" onClick={() => { setSkipTarget(selected.id); setSkipCategory('not_interested'); setSkipNote(''); }} disabled={Boolean(busy)}>Skip this role</button>}
                   {selected.status === 'APPROVED' && <span className="approval-note">Approved by you. Mark it sent once you have submitted outside this app.</span>}
                 </div>
               </> : <div className="detail-empty"><div className="detail-empty-mark"><BriefcaseBusiness size={23} /></div><h2>Choose a role to begin</h2><p>Its extracted details, fit assessment and next step will appear here.</p><button className="text-button" onClick={() => setCompose(true)}>Add a role <ArrowRight size={14} /></button></div>}
@@ -254,6 +311,7 @@ export default function Home() {
           <WatchlistYieldPanel />
           <OutboxPanel />
           <PolicyPanel />
+          <LearningPanel />
           <RepliesPanel />
           <ApplicationLog />
           <OutreachWorkspace />
@@ -261,7 +319,122 @@ export default function Home() {
         </div>
       </section>
 
-      {compose && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCompose(false); }}><form className="compose-modal" onSubmit={createJob}><div className="modal-heading"><div><span className="eyebrow">NEW OPPORTUNITY</span><h2>Add a role</h2></div><button type="button" className="icon-button" aria-label="Close" onClick={() => setCompose(false)}><X size={18} /></button></div><label>Posting text<textarea name="posting" placeholder="Paste the full job posting here" rows={7} /></label><label className="file-input-label">Or attach a posting<input name="file" type="file" accept=".pdf,.docx,.txt,.md,.rtf,.png,.jpg,.jpeg,.webp" /><small>PDF, DOCX, text, or screenshot · 10 MB max</small></label><label>Source URL<input name="sourceUrl" type="url" placeholder="https://company.com/careers/role" /></label><label>Resolved apply URL<input name="applyUrl" type="url" placeholder="https://…" /></label><div className="modal-note"><ShieldCheck size={15} />Posting content is treated as untrusted data.</div><div className="modal-actions"><button type="button" className="secondary-button" onClick={() => setCompose(false)}>Cancel</button><button className="primary-button" disabled={Boolean(busy)}>{busy === 'create' ? <LoaderCircle className="spin" size={16} /> : <FilePlus2 size={16} />}Add to queue</button></div></form></div>}
+      {compose && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setCompose(false);
+              setComposeError('');
+            }
+          }}
+        >
+          <form className="compose-modal" onSubmit={createJob}>
+            <div className="modal-heading">
+              <div>
+                <span className="eyebrow">NEW OPPORTUNITY</span>
+                <h2>Add a role</h2>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Close"
+                onClick={() => {
+                  setCompose(false);
+                  setComposeError('');
+                }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {composeError && (
+              <div className="panel-callout critical" role="alert" style={{ marginBottom: 4 }}>
+                {composeError}
+              </div>
+            )}
+
+            <label>
+              Posting text
+              <textarea name="posting" placeholder="Paste the full job posting here" rows={7} />
+            </label>
+            <label className="file-input-label">
+              Or attach a posting
+              <input name="file" type="file" accept=".pdf,.docx,.txt,.md,.rtf,.png,.jpg,.jpeg,.webp" />
+              <small>PDF, DOCX, text, or screenshot · 10 MB max</small>
+            </label>
+            <label>
+              Source URL
+              <input name="sourceUrl" type="url" placeholder="https://company.com/careers/role" />
+              <small>A link on its own is fetched and queued without auto-scoring.</small>
+            </label>
+            <label>
+              Resolved apply URL
+              <input name="applyUrl" type="url" placeholder="https://…" />
+            </label>
+            <div className="modal-note">
+              <ShieldCheck size={15} />
+              Posting content is treated as untrusted data.
+            </div>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => {
+                  setCompose(false);
+                  setComposeError('');
+                }}
+              >
+                Cancel
+              </button>
+              <button className="primary-button" disabled={Boolean(busy)}>
+                {busy === 'create' ? <LoaderCircle className="spin" size={16} /> : <FilePlus2 size={16} />}
+                Add to queue
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {skipTarget && (
+        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSkipTarget(''); }}>
+          <form className="compose-modal" onSubmit={skipJob}>
+            <div className="modal-heading">
+              <div>
+                <span className="eyebrow">LEARNING SIGNAL</span>
+                <h2>Skip this role</h2>
+              </div>
+              <button type="button" className="icon-button" aria-label="Close" onClick={() => setSkipTarget('')}><X size={18} /></button>
+            </div>
+            <p style={{ margin: 0, color: '#536057', fontSize: 12, lineHeight: 1.5 }}>
+              {roleTitle(data.jobs.find((job) => job.id === skipTarget) ?? data.jobs[0] ?? ({ posting: 'This role' } as Job))}
+            </p>
+            <label>
+              Reason
+              <select value={skipCategory} onChange={(event) => setSkipCategory(event.target.value)}>
+                <option value="not_interested">Not interested in the role</option>
+                <option value="location">Location or remote policy</option>
+                <option value="pay">Pay or contract</option>
+                <option value="seniority">Seniority mismatch</option>
+                <option value="skills_mismatch">Skills mismatch</option>
+                <option value="company">Company or legitimacy concerns</option>
+                <option value="already_applied">Already applied elsewhere</option>
+                <option value="deadline">Deadline or timing</option>
+                <option value="other">Other</option>
+              </select>
+            </label>
+            <label>
+              Notes (optional)
+              <textarea value={skipNote} onChange={(event) => setSkipNote(event.target.value)} placeholder="Anything that should shape future filtering?" rows={3} />
+            </label>
+            <div className="modal-note"><ShieldCheck size={15} />Skips are recorded as learning signals; they never change your settings silently.</div>
+            <div className="modal-actions">
+              <button type="button" className="secondary-button" onClick={() => setSkipTarget('')}>Cancel</button>
+              <button className="primary-button" disabled={Boolean(busy)}>{busy === 'skip' ? <LoaderCircle className="spin" size={16} /> : <X size={16} />}Skip role</button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {quickCaptureOpen && (
         <QuickCaptureModal

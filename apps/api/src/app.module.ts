@@ -38,6 +38,7 @@ import { VerifierService } from './packages/verifier.service';
 import { OutboxController } from './outbox/outbox.controller';
 import { OutboxService } from './outbox/outbox.service';
 import { PolicyService } from './outbox/policy.service';
+import { GmailTransportService } from './outbox/gmail-transport.service';
 import { MailSyncService } from './replies/mail-sync.service';
 import { ReplyClassifierService } from './replies/reply-classifier.service';
 import { InterviewBriefService } from './replies/interview-brief.service';
@@ -45,6 +46,8 @@ import { RepliesController } from './replies/replies.controller';
 import { OutreachController } from './outreach/outreach.controller';
 import { OutreachService } from './outreach/outreach.service';
 import { ContactFinderService } from './outreach/contact-finder.service';
+import { LearningController } from './learning/learning.controller';
+import { LearningService } from './learning/learning.service';
 
 @Module({
   imports: [
@@ -64,6 +67,7 @@ import { ContactFinderService } from './outreach/contact-finder.service';
     OutboxController,
     RepliesController,
     OutreachController,
+    LearningController,
   ],
   providers: [
     JobPipelineService,
@@ -92,11 +96,13 @@ import { ContactFinderService } from './outreach/contact-finder.service';
     VerifierService,
     OutboxService,
     PolicyService,
+    GmailTransportService,
     MailSyncService,
     ReplyClassifierService,
     InterviewBriefService,
     ContactFinderService,
     OutreachService,
+    LearningService,
     {
       provide: APP_GUARD,
       useClass: AuthGuard,

@@ -1,5 +1,7 @@
 'use client';
+
 import { useEffect, useState } from 'react';
+import { FileText, Search } from 'lucide-react';
 
 type AppLogEntry = {
   job: {
@@ -13,28 +15,42 @@ type AppLogEntry = {
 
 type AppLog = { total: number; page: number; pageSize: number; entries: AppLogEntry[] };
 
-const statusColor: Record<string, string> = {
-  SENT: 'bg-green-100 text-green-800',
-  AWAITING_APPROVAL: 'bg-yellow-100 text-yellow-800',
-  APPROVED: 'bg-blue-100 text-blue-800',
-  HANDOFF: 'bg-purple-100 text-purple-800',
-  SKIPPED: 'bg-gray-100 text-gray-600',
+const statusTone: Record<string, string> = {
+  SENT: 'panel-chip green',
+  AWAITING_APPROVAL: 'panel-chip amber',
+  APPROVED: 'panel-chip blue',
+  HANDOFF: 'panel-chip blue',
+  SKIPPED: 'panel-chip',
 };
+
+function statusLabel(status: string) {
+  return status
+    .toLowerCase()
+    .split('_')
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
 
 export function ApplicationLog() {
   const [log, setLog] = useState<AppLog | null>(null);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     setLoading(true);
+    setError('');
     fetch(`/api/applications?page=${page}&pageSize=20`)
-      .then((r) => r.json())
-      .then((data) => {
+      .then(async (response) => {
+        const data = await response.json().catch(() => null);
+        if (!response.ok) {
+          throw new Error(data?.message || `Could not load the application log (${response.status}).`);
+        }
         if (data && Array.isArray(data.entries)) setLog(data);
         else setLog(null);
       })
+      .catch((reason) => setError(reason instanceof Error ? reason.message : 'Could not load the application log.'))
       .finally(() => setLoading(false));
   }, [page]);
 
@@ -46,73 +62,107 @@ export function ApplicationLog() {
       company.toLowerCase().includes(search.toLowerCase());
   }) ?? [];
 
+  const pageCount = log ? Math.max(1, Math.ceil(log.total / log.pageSize)) : 1;
+
   return (
-    <div className="rounded-xl border bg-white p-5 shadow-sm">
-      <div className="mb-4 flex items-center justify-between">
-        <h3 className="font-semibold text-gray-800">Application Log</h3>
-        <input
-          type="text"
-          placeholder="Search role or company…"
-          className="rounded border px-3 py-1 text-sm focus:outline-none focus:ring"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
+    <section className="workflow-section" id="application-log">
+      <div className="panel-toolbar">
+        <div>
+          <div className="eyebrow">EVERY APPLICATION, REMEMBERED</div>
+          <h2 style={{ margin: 0, fontFamily: 'var(--display)', fontSize: 17 }}>Application log</h2>
+        </div>
+        <label className="panel-search">
+          <Search size={14} />
+          <input
+            type="text"
+            placeholder="Search role or company…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            aria-label="Search applications"
+          />
+        </label>
       </div>
-      {loading && <p className="text-sm text-gray-400">Loading…</p>}
-      {!loading && filtered.length === 0 && <p className="text-sm text-gray-400">No applications yet.</p>}
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="text-left text-xs text-gray-500">
-            <th className="pb-2 pr-4">Role</th>
-            <th className="pb-2 pr-4">Company</th>
-            <th className="pb-2 pr-4">Status</th>
-            <th className="pb-2 pr-4">Applied</th>
-            <th className="pb-2 pr-4">Replies</th>
-            <th className="pb-2">Score</th>
-          </tr>
-        </thead>
-        <tbody>
-          {filtered.map((e) => {
-            const scoreMin = e.job.score?.score_min;
-            const scoreMax = e.job.score?.score_max;
-            const scoreStr = scoreMin != null ? `${scoreMin}–${scoreMax}` : '—';
-            const color = statusColor[e.job.status] ?? 'bg-gray-100 text-gray-600';
-            return (
-              <tr key={e.job.id} className="border-t hover:bg-gray-50">
-                <td className="py-2 pr-4 font-medium">{e.job.extraction?.role ?? '—'}</td>
-                <td className="py-2 pr-4 text-gray-600">{e.job.extraction?.company ?? '—'}</td>
-                <td className="py-2 pr-4">
-                  <span className={`rounded px-2 py-0.5 text-xs font-medium ${color}`}>{e.job.status}</span>
-                </td>
-                <td className="py-2 pr-4 text-gray-500">
-                  {e.sentAt ? new Date(e.sentAt).toLocaleDateString() : new Date(e.job.updatedAt).toLocaleDateString()}
-                </td>
-                <td className="py-2 pr-4">
-                  {e.replyCount > 0 ? (
-                    <span className="font-semibold text-blue-600">{e.replyCount}</span>
-                  ) : '—'}
-                </td>
-                <td className="py-2 text-gray-500">{scoreStr}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-      {log && log.total > log.pageSize && (
-        <div className="mt-4 flex items-center gap-3 text-sm">
-          <button
-            disabled={page === 1}
-            onClick={() => setPage((p) => p - 1)}
-            className="rounded border px-3 py-1 disabled:opacity-40"
-          >Prev</button>
-          <span className="text-gray-500">Page {page} of {Math.ceil(log.total / log.pageSize)}</span>
-          <button
-            disabled={page >= Math.ceil(log.total / log.pageSize)}
-            onClick={() => setPage((p) => p + 1)}
-            className="rounded border px-3 py-1 disabled:opacity-40"
-          >Next</button>
+
+      {error && (
+        <div className="panel-callout critical" role="alert" style={{ marginBottom: 12 }}>
+          {error}
         </div>
       )}
-    </div>
+
+      {loading && <p className="panel-empty">Loading applications…</p>}
+
+      {!loading && !error && filtered.length === 0 && (
+        <div className="panel-empty" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <FileText size={16} />
+          {search ? 'No applications match this search.' : 'No applications yet.'}
+        </div>
+      )}
+
+      {!loading && !error && filtered.length > 0 && (
+        <div className="panel-table-wrap">
+          <table className="log-table">
+            <thead>
+              <tr>
+                <th>Role</th>
+                <th>Company</th>
+                <th>Status</th>
+                <th>Applied</th>
+                <th>Replies</th>
+                <th>Score</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((entry) => {
+                const scoreMin = entry.job.score?.score_min;
+                const scoreMax = entry.job.score?.score_max;
+                const score = scoreMin != null ? `${scoreMin}–${scoreMax}` : '—';
+                return (
+                  <tr key={entry.job.id}>
+                    <td><strong>{entry.job.extraction?.role ?? '—'}</strong></td>
+                    <td>{entry.job.extraction?.company ?? '—'}</td>
+                    <td>
+                      <span className={statusTone[entry.job.status] ?? 'panel-chip'}>
+                        {statusLabel(entry.job.status)}
+                      </span>
+                    </td>
+                    <td>
+                      {entry.sentAt
+                        ? new Date(entry.sentAt).toLocaleDateString()
+                        : new Date(entry.job.updatedAt).toLocaleDateString()}
+                    </td>
+                    <td>
+                      {entry.replyCount > 0
+                        ? <span className="panel-chip blue">{entry.replyCount}</span>
+                        : '—'}
+                    </td>
+                    <td>{score}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {log && log.total > log.pageSize && (
+        <div className="panel-pagination">
+          <button
+            className="secondary-button compact"
+            disabled={page === 1}
+            onClick={() => setPage((p) => p - 1)}
+          >
+            Previous
+          </button>
+          <span>Page {page} of {pageCount}</span>
+          <button
+            className="secondary-button compact"
+            disabled={page >= pageCount}
+            onClick={() => setPage((p) => p + 1)}
+          >
+            Next
+          </button>
+        </div>
+      )}
+    </section>
   );
 }

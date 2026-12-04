@@ -45,9 +45,9 @@ export class JobsController {
   @Post('jobs/:id/extract') extract(@Param('id') id: string) { return this.jobs.extract(id); }
   @Post('jobs/:id/score') score(@Param('id') id: string) { return this.jobs.score(id); }
   @Post('jobs/:id/draft') draft(@Param('id') id: string) { return this.jobs.draft(id); }
-  @Post('jobs/:id/approve') approve(@Param('id') id: string) { return this.jobs.transition(id, 'approve'); }
-  @Post('jobs/:id/sent') sent(@Param('id') id: string) { return this.jobs.transition(id, 'sent'); }
-  @Post('jobs/:id/skip') skip(@Param('id') id: string) { return this.jobs.transition(id, 'skip'); }
+  @Post('jobs/:id/approve') approve(@Param('id') id: string, @Body() body?: { reasonCategory?: string; reasonText?: string }) { return this.jobs.transition(id, 'approve', this.transitionReason(body)); }
+  @Post('jobs/:id/sent') sent(@Param('id') id: string, @Body() body?: { reasonCategory?: string; reasonText?: string }) { return this.jobs.transition(id, 'sent', this.transitionReason(body)); }
+  @Post('jobs/:id/skip') skip(@Param('id') id: string, @Body() body?: { reasonCategory?: string; reasonText?: string }) { return this.jobs.transition(id, 'skip', this.transitionReason(body)); }
   @Post('pipeline/questions') questions() { return this.jobs.batchQuestions(); }
   @Post('pipeline/answers') answers(@Body() body: { answers?: Array<{ id: string; answer: string }> }) { return this.jobs.submitAnswers(body); }
   @Post('profile/approve')
@@ -130,5 +130,13 @@ export class JobsController {
     @Body() body: { subject?: string; bodyText?: string; coverLetterText?: string },
   ) {
     return this.jobs.editDraft(id, body);
+  }
+
+  private transitionReason(body?: { reasonCategory?: string; reasonText?: string }) {
+    if (!body?.reasonCategory && !body?.reasonText) return undefined;
+    return {
+      category: body.reasonCategory?.trim() || undefined,
+      text: body.reasonText?.trim() || undefined,
+    };
   }
 }

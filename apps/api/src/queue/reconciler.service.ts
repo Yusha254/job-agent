@@ -4,8 +4,14 @@ import { DatabaseStore } from '../database.store';
 import { AuditService } from '../audit/audit.service';
 import { OutboxService } from '../outbox/outbox.service';
 import { PolicyService } from '../outbox/policy.service';
+import { GmailTransportService } from '../outbox/gmail-transport.service';
+import { MailSyncService } from '../replies/mail-sync.service';
+import { ReplyClassifierService } from '../replies/reply-classifier.service';
 
-const NON_TERMINAL_STATUSES = ['NEW', 'EXTRACTED', 'SCORED', 'DRAFTED'];
+// Statuses that represent in-flight automation or an outbox item awaiting delivery.
+// Human-waiting states (AWAITING_ANSWERS, AWAITING_APPROVAL, HANDOFF) are intentionally
+// excluded so the reconciler does not create empty run records every five minutes.
+const ACTIVE_STATUSES = ['NEW', 'EXTRACTED', 'SCORED', 'DRAFTED', 'APPROVED'];
 
 @Injectable()
 export class ReconcilerService implements OnModuleInit {
@@ -16,6 +22,9 @@ export class ReconcilerService implements OnModuleInit {
     private readonly audit: AuditService,
     private readonly outbox: OutboxService,
     private readonly policy: PolicyService,
+    private readonly gmail: GmailTransportService,
+    private readonly mailSync: MailSyncService,
+    private readonly classifier: ReplyClassifierService,
   ) {}
 
   async onModuleInit() {
@@ -34,13 +43,46 @@ export class ReconcilerService implements OnModuleInit {
     try {
       const policy = await this.policy.get();
       if (policy.killSwitch) return;
-      // Only auto-send if Gmail credentials are configured in env
-      if (!process.env.GMAIL_REFRESH_TOKEN) return;
-      await this.outbox.processAutoSendQueue(policy, async ({ messageId, to, subject, body }) => {
-        throw new Error(`Gmail transport not yet linked for live send (${messageId} -> ${to}: ${subject}, ${body.length} chars)`);
-      });
+      if (!this.gmail.configured()) return;
+      await this.outbox.processAutoSendQueue(policy, (params) => this.gmail.sendEmail(params));
     } catch (err) {
       this.logger.error(`Outbox tick failed: ${err}`);
+    }
+  }
+
+  @Cron(CronExpression.EVERY_10_MINUTES)
+  async scheduledMailSync() {
+    if (!this.gmail.configured()) return;
+    try {
+      const sent = await this.store.listOutboxMessages('SENT');
+      const sentMailIds = new Set(
+        sent.map((message) => message.gmailMessageId).filter((id): id is string => Boolean(id)),
+      );
+      const threadIds = [
+        ...new Set(sent.map((message) => message.gmailThreadId).filter((id): id is string => Boolean(id))),
+      ].slice(0, 25);
+      const ownAddress = (process.env.GMAIL_FROM ?? process.env.GMAIL_SENDING_ADDRESS ?? '').toLowerCase();
+      let ingested = 0;
+
+      for (const threadId of threadIds) {
+        const messages = await this.gmail.getThreadMessages(threadId);
+        for (const message of messages) {
+          if (sentMailIds.has(message.gmailMessageId)) continue;
+          if (ownAddress && message.fromAddress === ownAddress) continue;
+          const result = await this.mailSync.ingest(message);
+          if (result.duplicate) continue;
+          ingested += 1;
+          try {
+            await this.classifier.classify(result.replyId);
+          } catch (err) {
+            this.logger.warn(`Reply classification failed for ${result.replyId}: ${String(err)}`);
+          }
+        }
+      }
+
+      if (ingested > 0) this.logger.log(`Mail sync ingested ${ingested} new reply message(s).`);
+    } catch (err) {
+      this.logger.error(`Mail sync failed: ${String(err)}`);
     }
   }
 
@@ -52,17 +94,23 @@ export class ReconcilerService implements OnModuleInit {
     try {
       const nonTerminalJobs = await this.store.job.findMany({
         where: {
-          status: { in: NON_TERMINAL_STATUSES },
+          status: { in: ACTIVE_STATUSES },
         },
         orderBy: { updatedAt: 'asc' },
       });
 
-      // Reconcile any outbox messages stuck in SENDING (crash recovery)
-      await this.outbox.reconcileStuckSending(async (_messageId) => {
-        // When Gmail OAuth is active, search Sent folder by RFC 2822 Message-ID.
-        // Returning null marks unconfirmed SENDING messages as FAILED so they are never blindly retried.
-        return null;
-      });
+      // Reconcile any outbox messages stuck in SENDING (crash recovery).
+      // Never mark a message failed without first checking Gmail's Sent mailbox.
+      if (this.gmail.configured()) {
+        await this.outbox.reconcileStuckSending((messageId) => this.gmail.findSentByMessageId(messageId));
+      } else {
+        const stuck = await this.store.listOutboxByStatus('SENDING');
+        if (stuck.length > 0) {
+          this.logger.warn(
+            `Found ${stuck.length} outbox message(s) in SENDING but Gmail is not configured; leaving them for manual review.`,
+          );
+        }
+      }
 
       if (nonTerminalJobs.length === 0) {
         return { scanned: 0, reconciled: 0 };

@@ -7,6 +7,7 @@ import {
   Param,
   Patch,
   Post,
+  ServiceUnavailableException,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
@@ -16,6 +17,7 @@ import { WatchlistService } from './watchlist.service';
 import { DiscoveryFunnelService } from './discovery-funnel.service';
 import { GmailAlertService } from './parsers/gmail-alert.service';
 import { DatabaseStore } from '../database.store';
+import { PolicyService } from '../outbox/policy.service';
 import type { UploadedDocument } from '../document-reader';
 
 const uploadInterceptor = () => FileInterceptor('file', {
@@ -34,7 +36,15 @@ export class DiscoveryController {
     private readonly funnel: DiscoveryFunnelService,
     private readonly gmailAlerts: GmailAlertService,
     private readonly store: DatabaseStore,
+    private readonly policy: PolicyService,
   ) {}
+
+  private async assertDiscoveryAllowed() {
+    const policy = await this.policy.get();
+    if (policy.killSwitch) {
+      throw new ServiceUnavailableException('Kill switch is active. Discovery is paused.');
+    }
+  }
 
   @Post('quick-capture')
   @UseInterceptors(uploadInterceptor())
@@ -91,6 +101,7 @@ export class DiscoveryController {
 
   @Post('watchlist/scan')
   async scanWatchlist() {
+    await this.assertDiscoveryAllowed();
     const candidates = await this.watchlist.scanAll();
     const result = await this.funnel.ingestCandidates(candidates);
     return {
@@ -106,6 +117,7 @@ export class DiscoveryController {
 
   @Post('gmail/ingest')
   async ingestEmail(@Body() email: { id: string; sender: string; subject: string; date?: string; html?: string; text?: string; snippet?: string; labels?: string[] }) {
+    await this.assertDiscoveryAllowed();
     if (!email.sender || (!email.html && !email.text && !email.snippet)) {
       throw new BadRequestException('Email sender and content are required.');
     }

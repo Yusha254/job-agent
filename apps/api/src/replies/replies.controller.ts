@@ -25,18 +25,20 @@ export class RepliesController {
   /** POST /replies/ingest — receive a reply, run match + classify */
   @Post('replies/ingest')
   async ingestReply(@Body() body: RawGmailMessage) {
-    const { replyId, matchResult } = await this.mailSync.ingest({
+    const { replyId, matchResult, duplicate } = await this.mailSync.ingest({
       ...body,
       receivedAt: new Date(body.receivedAt ?? Date.now()),
     });
-    // Auto-classify (result stored as suggestion only)
+    // Auto-classify (result stored as suggestion only). Duplicates already have a result.
     let classification: any = null;
-    try {
-      classification = await this.classifier.classify(replyId);
-    } catch {
-      // LLM may be unavailable — continue without classification
+    if (!duplicate) {
+      try {
+        classification = await this.classifier.classify(replyId);
+      } catch {
+        // LLM may be unavailable — continue without classification
+      }
     }
-    return { replyId, matchResult, classification };
+    return { replyId, matchResult, duplicate, classification };
   }
 
   /** POST /replies/:id/confirm — confirm suggested classification */

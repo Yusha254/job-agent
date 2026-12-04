@@ -298,6 +298,8 @@ export class DatabaseStore extends PrismaClient implements OnModuleInit, OnModul
       ...(job.canonicalUrl !== undefined ? { canonicalUrl: job.canonicalUrl } : {}),
       ...(job.dedupeKey !== undefined ? { dedupeKey: job.dedupeKey } : {}),
       ...(job.source !== undefined ? { source: job.source } : {}),
+      ...(job.applyMethod !== undefined ? { applyMethod: job.applyMethod } : {}),
+      ...(job.deadline !== undefined ? { deadline: job.deadline ? new Date(job.deadline) : null } : {}),
     };
   }
 
@@ -310,6 +312,7 @@ export class DatabaseStore extends PrismaClient implements OnModuleInit, OnModul
       verification: job.verification as Prisma.InputJsonValue | undefined, filterReason: job.filterReason, error: job.error,
       runId: job.runId, policyDecision: job.policyDecision,
       canonicalUrl: job.canonicalUrl ?? '', dedupeKey: job.dedupeKey, source: job.source ?? 'manual',
+      applyMethod: job.applyMethod, deadline: job.deadline ? new Date(job.deadline) : undefined,
     };
   }
 
@@ -324,6 +327,8 @@ export class DatabaseStore extends PrismaClient implements OnModuleInit, OnModul
       runId: (row as any).runId ?? undefined, policyDecision: (row as any).policyDecision ?? undefined,
       canonicalUrl: (row as any).canonicalUrl ?? '', dedupeKey: (row as any).dedupeKey ?? undefined,
       source: (row as any).source ?? 'manual',
+      applyMethod: (row as any).applyMethod ?? undefined,
+      deadline: row.deadline ? row.deadline.toISOString() : undefined,
     };
   }
 
@@ -403,11 +408,11 @@ export class DatabaseStore extends PrismaClient implements OnModuleInit, OnModul
     return this.editDiff.create({ data: diff });
   }
 
-  async listEditDiffs(jobId?: string) {
+  async listEditDiffs(jobId?: string, limit = 50) {
     return this.editDiff.findMany({
       where: jobId ? { jobId } : undefined,
       orderBy: { createdAt: 'desc' },
-      take: 50,
+      take: limit,
     });
   }
 
@@ -616,6 +621,13 @@ export class DatabaseStore extends PrismaClient implements OnModuleInit, OnModul
     return this.followUp.update({ where: { id }, data: { status } });
   }
 
+  async cancelFollowUpsForJob(jobId: string) {
+    return this.followUp.updateMany({
+      where: { jobId, status: { in: ['PENDING', 'APPROVED'] } },
+      data: { status: 'CANCELLED' },
+    });
+  }
+
   // --- Phase 4: Replies, Interviews, To-dos ---
 
   async createReply(data: {
@@ -693,8 +705,16 @@ export class DatabaseStore extends PrismaClient implements OnModuleInit, OnModul
     return { id: row.id, jobId: row.jobId, replyId: row.replyId, content: row.content, createdAt: row.createdAt.toISOString() };
   }
 
-  async createTodo(data: { jobId?: string; replyId?: string; description: string; deadline?: Date }) {
-    const row = await (this as any).todoItem.create({ data });
+  async createTodo(data: { jobId?: string; replyId?: string; description: string; deadline?: Date; source?: string }) {
+    const row = await (this as any).todoItem.create({
+      data: {
+        jobId: data.jobId,
+        replyId: data.replyId,
+        title: data.description,
+        dueAt: data.deadline,
+        source: data.source ?? 'assessment',
+      },
+    });
     return this.todoFromRow(row);
   }
 
@@ -707,7 +727,7 @@ export class DatabaseStore extends PrismaClient implements OnModuleInit, OnModul
   }
 
   async completeTodo(id: string) {
-    const row = await (this as any).todoItem.update({ where: { id }, data: { completed: true, completedAt: new Date() } });
+    const row = await (this as any).todoItem.update({ where: { id }, data: { completed: true } });
     return this.todoFromRow(row);
   }
 
@@ -716,10 +736,11 @@ export class DatabaseStore extends PrismaClient implements OnModuleInit, OnModul
       id: r.id,
       jobId: r.jobId ?? undefined,
       replyId: r.replyId ?? undefined,
-      description: r.description,
-      deadline: r.deadline?.toISOString(),
+      description: r.title,
+      deadline: r.dueAt?.toISOString(),
       completed: r.completed,
-      completedAt: r.completedAt?.toISOString(),
+      completedAt: r.completed ? r.updatedAt?.toISOString() : undefined,
+      source: r.source,
       createdAt: r.createdAt.toISOString(),
     };
   }

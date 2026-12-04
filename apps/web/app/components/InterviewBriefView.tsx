@@ -1,5 +1,7 @@
 'use client';
+
 import { useEffect, useState } from 'react';
+import { CalendarDays, MapPin } from 'lucide-react';
 
 type InviteDetails = { date?: string; time?: string; locationOrLink?: string; deadline?: string };
 type MatchedReq = { requirement: string; evidenceIds: string[]; note?: string };
@@ -31,114 +33,122 @@ export function InterviewBriefView({ replyId }: { replyId: string }) {
       .finally(() => setLoading(false));
   }, [replyId]);
 
-  if (loading) return <p className="text-sm text-gray-400">Loading brief…</p>;
-  if (!brief) return <p className="text-sm text-gray-400">No brief available. Confirm an interview invite to generate one.</p>;
+  if (loading) return <p className="panel-empty">Loading brief…</p>;
+  if (!brief) {
+    return <p className="panel-empty">No brief available. Confirm an interview invite to generate one.</p>;
+  }
+
+  const sent = brief.sentPackage ?? {};
+  const timeline = brief.timeline ?? [];
+  const matched = brief.matchedRequirements ?? [];
+  const gaps = brief.gapsAsTalkingPoints ?? [];
+  const likely = brief.likelyQuestions ?? [];
+  const toAsk = brief.questionsToAsk ?? [];
 
   return (
-    <div className="space-y-6 rounded-xl border bg-white p-6 shadow-sm">
-      {/* Header */}
+    <div className="brief-content">
       <div>
-        <h2 className="text-xl font-bold text-gray-900">{brief.role}</h2>
-        <p className="text-sm text-gray-500">{brief.company}</p>
+        <h2>{brief.role}</h2>
+        <p className="brief-meta">{brief.company}</p>
         {brief.inviteDetails?.date && (
-          <div className="mt-2 rounded bg-green-50 p-3 text-sm text-green-800">
+          <div className="brief-invite">
             <strong>Interview:</strong> {brief.inviteDetails.date} {brief.inviteDetails.time}
-            {brief.inviteDetails.locationOrLink && <> · <a href={brief.inviteDetails.locationOrLink} className="underline">{brief.inviteDetails.locationOrLink}</a></>}
+            {brief.inviteDetails.locationOrLink && (
+              <>
+                {' · '}
+                <a href={brief.inviteDetails.locationOrLink} target="_blank" rel="noreferrer">
+                  <MapPin size={11} /> {brief.inviteDetails.locationOrLink}
+                </a>
+              </>
+            )}
           </div>
         )}
       </div>
 
-      {/* Sent package */}
-      {(brief.sentPackage.emailSubject || brief.sentPackage.emailBody) && (
-        <section>
-          <h3 className="mb-2 font-semibold text-gray-700">📤 What You Sent</h3>
-          {brief.sentPackage.emailSubject && <p className="text-sm"><strong>Subject:</strong> {brief.sentPackage.emailSubject}</p>}
-          {brief.sentPackage.sentAt && <p className="text-xs text-gray-500">Sent {new Date(brief.sentPackage.sentAt).toLocaleString()}</p>}
-          {brief.sentPackage.emailBody && (
-            <pre className="mt-2 max-h-40 overflow-auto rounded bg-gray-50 p-3 text-xs text-gray-700 whitespace-pre-wrap">
-              {brief.sentPackage.emailBody}
-            </pre>
+      {(sent.emailSubject || sent.emailBody) && (
+        <section className="brief-section">
+          <h3><CalendarDays size={13} /> What you sent</h3>
+          {sent.emailSubject && (
+            <p className="brief-meta"><strong>Subject:</strong> {sent.emailSubject}</p>
           )}
+          {sent.sentAt && (
+            <p className="brief-meta">Sent {new Date(sent.sentAt).toLocaleString()}</p>
+          )}
+          {sent.emailBody && <pre className="brief-code">{sent.emailBody}</pre>}
         </section>
       )}
 
-      {/* Timeline */}
-      {brief.timeline.length > 0 && (
-        <section>
-          <h3 className="mb-2 font-semibold text-gray-700">⏱ Timeline</h3>
-          <ol className="space-y-1">
-            {brief.timeline.map((t, i) => (
-              <li key={i} className="flex gap-3 text-sm">
-                <span className="text-gray-400 w-32 shrink-0">{new Date(t.date).toLocaleDateString()}</span>
-                <span>{t.event}</span>
-              </li>
-            ))}
-          </ol>
-        </section>
-      )}
-
-      {/* Matched requirements */}
-      {brief.matchedRequirements.length > 0 && (
-        <section>
-          <h3 className="mb-2 font-semibold text-gray-700">✅ Matched Requirements</h3>
-          <ul className="space-y-1">
-            {brief.matchedRequirements.map((r, i) => (
-              <li key={i} className="rounded bg-green-50 p-2 text-sm text-green-900">
-                {r.requirement}
-                {r.note && <span className="ml-2 text-xs text-green-700">({r.note})</span>}
+      {timeline.length > 0 && (
+        <section className="brief-section">
+          <h3>Timeline</h3>
+          <ul className="brief-timeline">
+            {timeline.map((event, index) => (
+              <li key={index}>
+                <time>{new Date(event.date).toLocaleDateString()}</time>
+                <span>{event.event}</span>
               </li>
             ))}
           </ul>
         </section>
       )}
 
-      {/* Gaps as talking points */}
-      {brief.gapsAsTalkingPoints.length > 0 && (
-        <section>
-          <h3 className="mb-2 font-semibold text-gray-700">💡 Gaps → Talking Points</h3>
-          <ul className="space-y-1">
-            {brief.gapsAsTalkingPoints.map((g, i) => (
-              <li key={i} className="rounded bg-yellow-50 p-2 text-sm text-yellow-900">
-                {g.requirement}
-                {g.note && <span className="ml-2 text-xs text-yellow-700">({g.note})</span>}
+      {matched.length > 0 && (
+        <section className="brief-section">
+          <h3>Matched requirements</h3>
+          <ul className="brief-list">
+            {matched.map((item, index) => (
+              <li className="good" key={index}>
+                {item.requirement}
+                {item.note && <small>{item.note}</small>}
               </li>
             ))}
           </ul>
         </section>
       )}
 
-      {/* Likely questions */}
-      {brief.likelyQuestions.length > 0 && (
-        <section>
-          <h3 className="mb-2 font-semibold text-gray-700">🎯 Likely Questions</h3>
-          <ul className="space-y-2">
-            {brief.likelyQuestions.map((q, i) => (
-              <li key={i} className="rounded border p-3 text-sm">
-                <p className="font-medium">{q.question}</p>
-                <p className="text-xs text-gray-500 mt-1">→ {q.mappedProjectOrFact}</p>
+      {gaps.length > 0 && (
+        <section className="brief-section">
+          <h3>Gaps → talking points</h3>
+          <ul className="brief-list">
+            {gaps.map((gap, index) => (
+              <li className="gap" key={index}>
+                {gap.requirement}
+                {gap.note && <small>{gap.note}</small>}
               </li>
             ))}
           </ul>
         </section>
       )}
 
-      {/* Questions to ask */}
-      {brief.questionsToAsk.length > 0 && (
-        <section>
-          <h3 className="mb-2 font-semibold text-gray-700">❓ Questions to Ask Them</h3>
-          <ul className="space-y-1">
-            {brief.questionsToAsk.map((q, i) => (
-              <li key={i} className="text-sm text-gray-700">• {q}</li>
+      {likely.length > 0 && (
+        <section className="brief-section">
+          <h3>Likely questions</h3>
+          <ul className="brief-list">
+            {likely.map((question, index) => (
+              <li key={index}>
+                <strong>{question.question}</strong>
+                <small>→ {question.mappedProjectOrFact}</small>
+              </li>
             ))}
           </ul>
         </section>
       )}
 
-      {/* Company notes */}
+      {toAsk.length > 0 && (
+        <section className="brief-section">
+          <h3>Questions to ask them</h3>
+          <ul className="brief-list">
+            {toAsk.map((question, index) => (
+              <li key={index}>{question}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {brief.companyNotes && (
-        <section>
-          <h3 className="mb-2 font-semibold text-gray-700">🏢 Company Notes</h3>
-          <p className="text-sm text-gray-700 whitespace-pre-wrap">{brief.companyNotes}</p>
+        <section className="brief-section">
+          <h3>Company notes</h3>
+          <p className="brief-note">{brief.companyNotes}</p>
         </section>
       )}
     </div>

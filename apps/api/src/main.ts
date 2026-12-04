@@ -1,11 +1,8 @@
 import 'reflect-metadata';
-import { config } from 'dotenv';
-import { resolve } from 'node:path';
+import './env';
 import { NestFactory } from '@nestjs/core';
 import type { NextFunction, Request, Response } from 'express';
 import { AppModule } from './app.module';
-
-config({ path: resolve(__dirname, '../../../.env') });
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);

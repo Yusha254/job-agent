@@ -11,6 +11,7 @@ import { CvGeneratorService } from './packages/cv-generator.service';
 import { VerifierService } from './packages/verifier.service';
 import { OutboxService } from './outbox/outbox.service';
 import { PolicyService } from './outbox/policy.service';
+import { LearningService } from './learning/learning.service';
 
 const OPENAI_PORTALS = ['greenhouse.io', 'lever.co', 'ashbyhq.com', 'workday.com', 'smartrecruiters.com', 'myworkdayjobs.com'];
 
@@ -25,6 +26,7 @@ export class JobPipelineService {
     private readonly verifier: VerifierService,
     private readonly outbox: OutboxService,
     private readonly policy: PolicyService,
+    private readonly learning: LearningService,
   ) { }
 
   async dashboard() {
@@ -59,8 +61,10 @@ export class JobPipelineService {
     });
     job.extraction = extraction;
     this.reviewApplyDomain(job);
-    job.error = undefined;
-    job.filterReason = undefined;
+    job.error = null;
+    job.filterReason = null;
+    job.applyMethod = extraction.apply?.method ?? 'unknown';
+    job.deadline = this.normalizeDeadline(extraction.deadline ?? undefined);
     this.applyHardFilters(job, settings.homeCity, settings.homeCountry);
     if (job.status === 'EXTRACTED' && (extraction.reject.rule || extraction.legitimacy.verdict === 'fail')) job.status = 'REJECTED';
     job.updatedAt = new Date().toISOString();
@@ -146,6 +150,7 @@ export class JobPipelineService {
     const facts = (result.proposed_facts ?? []).map((fact: Record<string, unknown>) => ({ ...fact, id: randomUUID(), status: 'proposed' }));
     const proposals = await this.profiles.createProposals(facts, 'Your answer', '');
     await this.store.replaceQuestions([]);
+    await this.learning.recordAnswerSignal(input.answers.length);
     return { ...result, proposed_facts: proposals };
   }
 
@@ -157,7 +162,7 @@ export class JobPipelineService {
     return job;
   }
 
-  async transition(id: string, action: 'approve' | 'sent' | 'skip') {
+  async transition(id: string, action: 'approve' | 'sent' | 'skip', reason?: { category?: string; text?: string }) {
     const job = await this.requireJob(id);
     if (action === 'approve' && job.status !== 'AWAITING_APPROVAL') {
       throw new BadRequestException('Job must pass verification before approval.');
@@ -174,6 +179,13 @@ export class JobPipelineService {
       if (applyMethod === 'form' || applyMethod === 'test') {
         job.status = 'HANDOFF';
         job.policyDecision = 'handoff';
+        const deadline = job.deadline ? new Date(job.deadline) : undefined;
+        await this.store.createTodo({
+          jobId: id,
+          description: `${applyMethod === 'test' ? 'Complete the assessment' : 'Submit the application'} for ${job.extraction?.role ?? 'this role'}${job.extraction?.company ? ` at ${job.extraction.company}` : ''}`,
+          deadline: deadline && Number.isFinite(deadline.getTime()) ? deadline : undefined,
+          source: 'handoff',
+        });
       } else {
         job.status = 'APPROVED';
         const pkg = await this.store.getLatestPackage(id);
@@ -206,6 +218,11 @@ export class JobPipelineService {
     if (action === 'sent') {
       await this.store.lockPackageForJob(id);
     }
+    await this.learning.recordDecision(
+      job,
+      action === 'approve' ? 'approved' : action === 'sent' ? 'sent' : 'skipped',
+      reason,
+    );
     return job;
   }
 
@@ -412,6 +429,12 @@ export class JobPipelineService {
     extraction.legitimacy = extraction.legitimacy ?? { verdict: 'flag', reasons: [] };
     extraction.legitimacy.reasons = reasons;
     if (reasons.length && extraction.legitimacy.verdict === 'pass') extraction.legitimacy.verdict = 'flag';
+  }
+
+  private normalizeDeadline(value?: string | null): string | undefined {
+    if (!value) return undefined;
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? new Date(parsed).toISOString() : undefined;
   }
 
   private async requireJob(id: string) {

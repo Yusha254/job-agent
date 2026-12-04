@@ -87,7 +87,9 @@ export type PerformancePanel = {
   band: string;
   sent: number;
   replied: number;
+  replyRate: number;
   interviewed: number;
+  interviewRate: number;
   editRate: number;
   verifierIssues: number;
 };
@@ -281,13 +283,15 @@ export type PipelineJob = {
   score?: Record<string, unknown>;
   draft?: Record<string, unknown>;
   verification?: Record<string, unknown>;
-  filterReason?: string;
-  error?: string;
+  filterReason?: string | null;
+  error?: string | null;
   runId?: string;
   policyDecision?: string;
   canonicalUrl?: string;
   dedupeKey?: string;
   source?: string;
+  applyMethod?: 'email' | 'form' | 'test' | 'unknown';
+  deadline?: string;
 };
 
 export type DiscoveryCandidate = {

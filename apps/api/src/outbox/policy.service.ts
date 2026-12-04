@@ -120,9 +120,31 @@ export class PolicyService {
    * draft edit rate, and verifier issue rate — all from stored job data.
    */
   async getPerformancePanel(): Promise<PerformancePanel[]> {
-    const policy = await this.get();
-    const jobs = await this.store.listJobs();
-    const sentJobs = jobs.filter((j) => ['SENT', 'APPROVED'].includes(j.status) && j.score);
+    const [policy, jobs, replies, outbox, edits] = await Promise.all([
+      this.get(),
+      this.store.listJobs(),
+      this.store.listReplies(),
+      this.store.listOutboxMessages(),
+      this.store.listEditDiffs(undefined, 10_000),
+    ]);
+
+    // A job counts as sent if its own status says so or the outbox confirms it.
+    // The latter covers a crash between the Gmail call and the job-status update.
+    const outboxSentJobIds = new Set(
+      outbox.filter((message: any) => message.status === 'SENT').map((message: any) => message.jobId),
+    );
+    const sentJobs = jobs.filter(
+      (job) => job.score && (job.status === 'SENT' || outboxSentJobIds.has(job.id)),
+    );
+    const editedJobIds = new Set(edits.map((edit: any) => edit.jobId));
+    const interviewJobIds = new Set(
+      replies
+        .filter((reply: any) => reply.jobId && reply.confirmed && reply.classification === 'interview_invite')
+        .map((reply: any) => reply.jobId),
+    );
+    const repliedJobIds = new Set(
+      replies.filter((reply: any) => reply.jobId).map((reply: any) => reply.jobId),
+    );
 
     const bands: Array<{ label: string; min: number; max: number }> = [
       { label: 'top',   min: policy.topBandMin, max: 100 },
@@ -132,19 +154,27 @@ export class PolicyService {
     ];
 
     return bands.map(({ label, min, max }) => {
-      const bandJobs = sentJobs.filter((j) => {
-        const s = Number(j.score!.score_min);
-        return s >= min && s <= max;
+      const bandJobs = sentJobs.filter((job) => {
+        const score = Number(job.score!.score_min);
+        return score >= min && score <= max;
       });
-      const sent = bandJobs.filter((j) => j.status === 'SENT').length;
-      // For now, reply/interview data comes from Phase 4 — return 0 placeholders
-      const verifierIssues = bandJobs.filter((j) => j.verification && (j.verification as any).pass === false).length;
+      const sent = bandJobs.length;
+      const replied = bandJobs.filter((job) => repliedJobIds.has(job.id)).length;
+      const interviewed = bandJobs.filter((job) => interviewJobIds.has(job.id)).length;
+      const edited = bandJobs.filter((job) => editedJobIds.has(job.id)).length;
+      const verifierIssues = bandJobs.filter(
+        (job) => job.verification && (job.verification as any).pass === false,
+      ).length;
+      const rate = (count: number) => (sent ? Number((count / sent).toFixed(2)) : 0);
+
       return {
         band: label,
         sent,
-        replied: 0,
-        interviewed: 0,
-        editRate: 0,
+        replied,
+        replyRate: rate(replied),
+        interviewed,
+        interviewRate: rate(interviewed),
+        editRate: rate(edited),
         verifierIssues,
       };
     });
